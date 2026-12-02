@@ -46,6 +46,7 @@ export const Result = z.object({
   escalations: count.max(2),
   confidence: probability.nullable(),
   latencyMs: z.number().nonnegative(),
+  wallClockMs: z.number().nonnegative(),
   inputTokens: count,
   outputTokens: count,
   costUsd: z.number().nonnegative(),

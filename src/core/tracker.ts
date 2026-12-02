@@ -17,5 +17,13 @@ export async function readLog(): Promise<Result[]> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   }
-  return contents.split(/\r?\n/).filter(Boolean).map((line) => Result.parse(JSON.parse(line)));
+  return contents.split(/\r?\n/).filter(Boolean).map((line) => {
+    const entry = JSON.parse(line);
+    if (entry.wallClockMs !== undefined) return Result.parse(entry);
+
+    // Older rows stored elapsed time in latencyMs.
+    const result = Result.parse({ ...entry, wallClockMs: entry.latencyMs });
+    result.latencyMs = result.trace.reduce((sum, step) => sum + step.latencyMs, 0);
+    return result;
+  });
 }
