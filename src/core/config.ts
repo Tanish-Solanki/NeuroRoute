@@ -4,6 +4,12 @@ export const deepDifficulty = 0.65;
 export const deepRisk = 0.6;
 export const standardDifficulty = 0.3;
 
+export const pathBudgets = {
+  fast: { maxTokens: 400, maxSteps: 1 },
+  standard: { maxTokens: 800, maxSteps: 2 },
+  deep: { maxTokens: 2500, maxSteps: 3 },
+} as const;
+
 function required(name: string) {
   const value = process.env[name]?.trim();
   if (!value) throw new Error(`Missing environment variable ${name}`);
