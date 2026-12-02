@@ -63,3 +63,9 @@ export const StepEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("error"), message: z.string() }),
 ]);
 export type StepEvent = z.infer<typeof StepEvent>;
+
+export type ExecResult = {
+  answer: string;
+  steps: StepRecord[];
+  retrieved?: { docId: string; title: string; score: number }[];
+};
