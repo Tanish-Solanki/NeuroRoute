@@ -24,7 +24,10 @@ export async function* runQuery(query: string, opts: Options = {}): AsyncGenerat
     yield { type: "plan", plan: selected };
     const { answer, steps } = await executors[selected.path](query, selected);
     let inputTokens = 0, outputTokens = 0, costUsd = 0;
+    let latencyMs = 0;
     for (const step of steps) {
+      // Cached steps retain the original model latency for comparable benchmarks.
+      latencyMs += step.latencyMs;
       inputTokens += step.inputTokens;
       outputTokens += step.outputTokens;
       costUsd += step.costUsd;
@@ -32,7 +35,8 @@ export async function* runQuery(query: string, opts: Options = {}): AsyncGenerat
     }
     yield { type: "final", result: {
       query, answer, pathTaken: selected.path, escalations: 0, confidence: null,
-      latencyMs: Math.round(performance.now() - start), inputTokens, outputTokens, costUsd, trace: steps,
+      latencyMs, wallClockMs: Math.round(performance.now() - start),
+      inputTokens, outputTokens, costUsd, trace: steps,
     } };
   } catch (error) {
     // Provider errors can contain sensitive request details.
