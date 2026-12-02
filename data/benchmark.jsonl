@@ -1,0 +1,30 @@
+{"id":"q01","query":"Hello!","tier":"easy","gold":"Hello! How can I help?","must_include":["help"],"needs_retrieval":false}
+{"id":"q02","query":"What is PayNest?","tier":"easy","gold":"PayNest is a digital bank.","must_include":["digital bank"],"needs_retrieval":true}
+{"id":"q03","query":"Where do I begin an account application?","tier":"easy","gold":"Choose Open account in the PayNest app.","must_include":["app"],"needs_retrieval":true}
+{"id":"q04","query":"Are joint accounts available?","tier":"easy","gold":"No. PayNest offers individual accounts only.","must_include":["individual"],"needs_retrieval":true}
+{"id":"q05","query":"What is the minimum opening deposit?","tier":"easy","gold":"There is no minimum opening deposit.","must_include":["no minimum"],"needs_retrieval":true}
+{"id":"q06","query":"How old must I be to open a spending account?","tier":"easy","gold":"At least 18 years old.","must_include":["18"],"needs_retrieval":true}
+{"id":"q07","query":"Does spending earn interest?","tier":"easy","gold":"The spending account earns 0%.","must_include":["0%"],"needs_retrieval":true}
+{"id":"q08","query":"Where can I freeze a misplaced card?","tier":"easy","gold":"Open Cards in the app and select Freeze.","must_include":["cards","freeze"],"needs_retrieval":true}
+{"id":"q09","query":"Where can I check my identity review status?","tier":"easy","gold":"Open the Verification screen.","must_include":["verification"],"needs_retrieval":true}
+{"id":"q10","query":"When can I use emergency chat?","tier":"easy","gold":"Emergency chat runs 24 hours a day, 7 days a week.","must_include":["24"],"needs_retrieval":true}
+{"id":"q11","query":"Where do I see my posted purchases?","tier":"easy","gold":"Open Activity in the app.","must_include":["activity"],"needs_retrieval":true}
+{"id":"q12","query":"How much does opening an account cost?","tier":"easy","gold":"There is no opening fee.","must_include":["no opening fee"],"needs_retrieval":true}
+{"id":"q13","query":"What is my daily domestic transfer limit?","tier":"moderate","gold":"$5,000 per UTC calendar day.","must_include":["5,000"],"needs_retrieval":true}
+{"id":"q14","query":"When do ATM and card purchase limits reset?","tier":"moderate","gold":"At midnight UTC.","must_include":["midnight","utc"],"needs_retrieval":true}
+{"id":"q15","query":"What are the weekday general support hours?","tier":"moderate","gold":"09:00 to 17:00 UTC, Monday through Friday.","must_include":["09:00","17:00","utc"],"needs_retrieval":true}
+{"id":"q16","query":"Which ID and photo do I need for verification?","tier":"moderate","gold":"An unexpired US passport or state driver's license and a live selfie.","must_include":["passport","selfie"],"needs_retrieval":true}
+{"id":"q17","query":"How long does identity review take after a corrected image is submitted?","tier":"moderate","gold":"Within 2 business days from resubmission.","must_include":["2 business days"],"needs_retrieval":true}
+{"id":"q18","query":"How long does a standard domestic transfer take and what is its fee?","tier":"moderate","gold":"Within 2 business days and free.","must_include":["2 business days","free"],"needs_retrieval":true}
+{"id":"q19","query":"What does a standard replacement card cost and when does it arrive?","tier":"moderate","gold":"$5 and within 7 business days.","must_include":["$5","7 business days"],"needs_retrieval":true}
+{"id":"q20","query":"What are the smallest and largest instant domestic transfer fees?","tier":"moderate","gold":"$0.50 minimum and $10 maximum per transfer.","must_include":["0.50","$10"],"needs_retrieval":true}
+{"id":"q21","query":"What is the international transfer timeline?","tier":"moderate","gold":"Within 5 business days.","must_include":["5 business days"],"needs_retrieval":true}
+{"id":"q22","query":"How long is a sign-in code valid?","tier":"moderate","gold":"5 minutes.","must_include":["5 minutes"],"needs_retrieval":true}
+{"id":"q23","query":"Calculate the fee and total debit for a $900 international transfer.","tier":"hard","gold":"The fee is $21 and the total debit is $921.","must_include":["$21","$921"],"needs_retrieval":true}
+{"id":"q24","query":"How much is the instant domestic fee on $2,500, and what total is charged?","tier":"hard","gold":"The capped fee is $10 and the total is $2,510.","must_include":["$10","2,510"],"needs_retrieval":true}
+{"id":"q25","query":"I sent $3,200 domestically today. Calculate my remaining domestic allowance.","tier":"hard","gold":"$1,800 remains before midnight UTC.","must_include":["1,800"],"needs_retrieval":true}
+{"id":"q26","query":"How much interest will $2,000 in savings earn over 10 days in the same month with no balance changes?","tier":"hard","gold":"$2 in interest at $0.20 per day.","must_include":["$2"],"needs_retrieval":true}
+{"id":"q27","query":"My card was stolen and an unfamiliar purchase has posted. What steps should I take?","tier":"hard","gold":"Freeze the card, report it stolen in Cards, and dispute the posted purchase in Activity.","must_include":["freeze","dispute","activity"],"needs_retrieval":true}
+{"id":"q28","query":"I want to close my spending account but a dispute is open. Can I close now and how long does eligible closure take?","tier":"hard","gold":"Resolve the dispute first. Eligible closure takes up to 3 business days.","must_include":["dispute","3 business days"],"needs_retrieval":true}
+{"id":"q29","query":"I'm 22 with a verified account for 100 days. My last three complete months of payroll were $1,600, $1,400 and $1,800. Am I eligible to apply for a loan?","tier":"hard","gold":"No. Each month must reach $1,500 and the $1,400 month falls short.","must_include":["1,500","1,400"],"needs_retrieval":true}
+{"id":"q30","query":"If I dispute a posted charge, how long do I have to file, get an acknowledgment and receive a decision?","tier":"hard","gold":"File within 60 calendar days of posting. Expect acknowledgment within 2 business days and a decision within 30 calendar days of submission.","must_include":["60 calendar days","2 business days","30 calendar days"],"needs_retrieval":true}
