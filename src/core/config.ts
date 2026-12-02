@@ -1,0 +1,36 @@
+export type Tier = "small" | "medium" | "large";
+
+export const deepDifficulty = 0.65;
+export const deepRisk = 0.6;
+export const standardDifficulty = 0.3;
+
+function required(name: string) {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`Missing environment variable ${name}`);
+  return value;
+}
+
+function price(name: string) {
+  const value = Number(required(name));
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(`${name} must be a nonnegative price in USD per million tokens`);
+  }
+  return value;
+}
+
+export function getTierConfig(tier: Tier) {
+  const suffix = tier.toUpperCase();
+  const name = `MODEL_${suffix}`;
+  const model = required(name);
+  const match = /^([^:\s]+):([^\s]+)$/.exec(model);
+  if (!match) throw new Error(`${name} must use provider:model-id format`);
+  const [, provider, modelId] = match;
+  if (provider !== "openai" && provider !== "google" && provider !== "anthropic") {
+    throw new Error(`Unknown provider in ${name}. Expected openai, google or anthropic`);
+  }
+  return {
+    model, provider, modelId,
+    priceIn: price(`PRICE_${suffix}_IN`),
+    priceOut: price(`PRICE_${suffix}_OUT`),
+  } as const;
+}
