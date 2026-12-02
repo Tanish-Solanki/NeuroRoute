@@ -24,7 +24,8 @@ async function main() {
     queries = lines.slice(0, size).map(line => z.object({ query: z.string() }).parse(JSON.parse(line)).query);
   }
 
-  let completed = 0, input = 0, output = 0, latency = 0, cost = 0;
+  let completed = 0, input = 0, output = 0, cost = 0;
+  let modelMs = 0, wallClockMs = 0, cachedCalls = 0;
   for (const [i, query] of queries.entries()) {
     if (i > 0) await delay(1500);
     console.log("\nQuestion:", query);
@@ -34,18 +35,22 @@ async function main() {
         if (event.type === "plan") console.log("Path:", event.plan.path, "-", event.plan.reason);
       });
       console.log("Answer:", result.answer);
-      console.log(`Latency ${result.latencyMs} ms | tokens ${result.inputTokens} in / ${result.outputTokens} out | cost $${result.costUsd.toFixed(8)}`);
+      const hits = result.trace.filter(step => step.cached).length;
+      const cacheLabel = hits > 0 && hits === result.trace.length ? " (cached)" : "";
+      console.log(`Model latency ${result.latencyMs} ms${cacheLabel} | tokens ${result.inputTokens} in / ${result.outputTokens} out | cost $${result.costUsd.toFixed(8)}`);
       completed++;
       input += result.inputTokens;
       output += result.outputTokens;
-      latency += result.latencyMs;
+      modelMs += result.latencyMs;
+      wallClockMs += result.wallClockMs;
+      cachedCalls += hits;
       cost += result.costUsd;
     } catch (error) {
       console.error(error instanceof Error ? error.message : "Query failed.");
       process.exitCode = 1;
     }
   }
-  if (sample) console.log(`Totals: ${completed}/${queries.length} succeeded | ${latency} ms | ${input} input tokens | ${output} output tokens | $${cost.toFixed(8)}`);
+  if (sample) console.log(`Totals: ${completed}/${queries.length} succeeded | model latency ${modelMs} ms | query wall-clock ${wallClockMs} ms | ${cachedCalls} cached calls | ${input} input tokens | ${output} output tokens | $${cost.toFixed(8)}`);
 }
 
 main().catch(error => {
