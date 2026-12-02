@@ -8,7 +8,7 @@ Cost and latency are tracked per request.
 ## Stack
 Next.js (App Router), TypeScript (strict), Tailwind, shadcn/ui, Recharts,
 Zod, Vercel AI SDK, tsx for scripts. No database: JSONL logs and
-precomputed embeddings in data/embeddings.json.
+TF-IDF keyword search over data/kb with no embeddings.
 
 ## Architecture rules
 - All logic lives in src/core/. UI and API routes only call into it.
