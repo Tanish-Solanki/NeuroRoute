@@ -1,0 +1,65 @@
+import { z } from "zod";
+
+const probability = z.number().min(0).max(1);
+const count = z.number().int().nonnegative();
+
+export const PathName = z.enum(["fast", "standard", "deep"]);
+export type PathName = z.infer<typeof PathName>;
+
+export const Estimate = z.object({
+  difficulty: probability,
+  risk: probability,
+  needsRetrieval: z.boolean(),
+  needsTool: z.boolean(),
+  reasons: z.array(z.string()),
+});
+export type Estimate = z.infer<typeof Estimate>;
+
+export const Plan = z.object({
+  path: PathName,
+  retrieval: z.boolean(),
+  tool: z.boolean(),
+  verify: z.boolean(),
+  maxTokens: z.number().int().positive(),
+  maxSteps: z.number().int().positive(),
+  reason: z.string(),
+});
+export type Plan = z.infer<typeof Plan>;
+
+export const StepRecord = z.object({
+  name: z.string(),
+  path: PathName,
+  model: z.string(),
+  inputTokens: count,
+  outputTokens: count,
+  latencyMs: z.number().nonnegative(),
+  costUsd: z.number().nonnegative(),
+  cached: z.boolean(),
+  note: z.string().optional(),
+});
+export type StepRecord = z.infer<typeof StepRecord>;
+
+export const Result = z.object({
+  query: z.string(),
+  answer: z.string(),
+  pathTaken: PathName,
+  escalations: count.max(2),
+  confidence: probability.nullable(),
+  latencyMs: z.number().nonnegative(),
+  inputTokens: count,
+  outputTokens: count,
+  costUsd: z.number().nonnegative(),
+  trace: z.array(StepRecord),
+});
+export type Result = z.infer<typeof Result>;
+
+export const StepEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("estimate"), estimate: Estimate }),
+  z.object({ type: z.literal("plan"), plan: Plan }),
+  z.object({ type: z.literal("step"), step: StepRecord }),
+  z.object({ type: z.literal("confidence"), confidence: probability }),
+  z.object({ type: z.literal("escalate"), from: PathName, to: PathName, reason: z.string() }),
+  z.object({ type: z.literal("final"), result: Result }),
+  z.object({ type: z.literal("error"), message: z.string() }),
+]);
+export type StepEvent = z.infer<typeof StepEvent>;
