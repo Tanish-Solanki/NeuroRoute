@@ -25,6 +25,10 @@ function reserve(key: string): number {
   return 0;
 }
 
+export async function GET() {
+  return Response.json({ message: "Use POST to submit a query." }, { status: 405, headers: { Allow: "POST" } });
+}
+
 export async function POST(request: Request) {
   const headers: Record<string,string> = process.env.LLM_MOCK === "1" ? { "X-NeuroRoute-Mock": "1" } : {};
   const body = bodySchema.safeParse(await request.json().catch(() => null));

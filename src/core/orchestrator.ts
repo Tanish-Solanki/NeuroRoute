@@ -89,7 +89,8 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
         if (!next || !canEscalate()) throw err;
         const details = describeError(err);
         const summary = details.split("\n").find(line => line.startsWith("message:")) ?? details;
-        const reason = `Executor failed: ${summary.slice(0, 200)}`;
+        const status = details.match(/^statusCode: \d{3}$/m)?.[0];
+        const reason = `Executor failed: ${summary.slice(0, 200)}${status ? " (" + status + ")" : ""}`;
         escalationReasons.push(reason);
         yield { type: "escalate", from: path, to: next, reason };
         selected = pathPlan(next, needsTool, reason);
@@ -116,7 +117,11 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
         break;
       }
       if (confidence >= threshold) break;
-      if (!next || !canEscalate()) { needsReview = true; break; }
+      if (!next || !canEscalate()) {
+        needsReview = true;
+        reviewReason = `Confidence ${confidence.toFixed(2)} was below the ${threshold.toFixed(2)} threshold on the final attempt.`;
+        break;
+      }
       const reason = `Confidence ${confidence.toFixed(2)} is below ${threshold.toFixed(2)}.`;
       escalationReasons.push(reason);
       yield { type: "escalate", from: path, to: next, reason };

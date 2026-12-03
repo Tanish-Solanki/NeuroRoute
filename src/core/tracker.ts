@@ -1,10 +1,12 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { Result } from "./types";
+import { redactSecrets } from "./errors";
 
 const logPath = () => process.env.LLM_MOCK === "1" ? "logs/mock-requests.jsonl" : "logs/requests.jsonl";
 
 export async function logResult(result: Result): Promise<void> {
-  const line = JSON.stringify(Result.parse(result));
+  const line = JSON.stringify(Result.parse(result), (_, value: unknown) =>
+    typeof value === "string" ? redactSecrets(value) : value);
   await mkdir("logs", { recursive: true });
   await appendFile(logPath(), line + "\n", "utf8");
 }

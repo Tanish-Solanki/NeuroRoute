@@ -29,9 +29,15 @@ export function mockReply(tier: Tier, prompt: string, system = "") {
     else if (system.includes("wait for results") && /\d/.test(query) && /fee|total|percent|%/i.test(query)) {
       const amount = query.match(/\d[\d,.]*/)?.[0].replaceAll(",", "") ?? "0";
       text = `CALC: ${amount}*2%+3\nCALC: ${amount}+(${amount}*2%+3)`;
+    } else if (/minimum opening deposit/i.test(query) && /no minimum opening deposit/i.test(context)) {
+      text = "You can open the account without putting any money in upfront.";
     } else text = sentence;
     if (query.includes("[mock:lowconf]")) text += " [mock:unsupported] 938472";
-    if (prompt.includes("\n\nCalculator results:")) text = "FINAL: " + text;
+    const calculation = prompt.split("\n\nCalculator results:")[1];
+    if (calculation) {
+      const fee = calculation.match(/^([\d.]+)\*2%\+3 = ([\d.]+)$/m);
+      text = "FINAL: " + (fee ? `The fee is $${fee[2]} and the total is $${Number(fee[1]) + Number(fee[2])}.` : text);
+    }
   }
   const [min, max] = latencyRanges[tier];
   const hash = createHash("sha256").update(prompt).digest().readUInt32BE();

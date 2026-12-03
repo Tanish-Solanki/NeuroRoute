@@ -8,7 +8,7 @@ import { callLLM } from "../src/core/llm";
 import { fastPrompt } from "../src/core/prompts";
 import { retrieve } from "../src/core/retrieval";
 
-config({ path: ".env.local", quiet: true });
+if (process.env.LLM_MOCK !== "1") config({ path: ".env.local", quiet: true });
 
 async function main() {
   const { values } = parseArgs({ options: {
@@ -25,7 +25,7 @@ async function main() {
   const chunk = retrieve("daily transfer limit", 1)[0];
   const prompt = `PayNest policy excerpt:\n${chunk.text}\n\nWhat is the daily domestic transfer limit?`;
   const runs = selected.map(tier => ({ tier, model: getTierConfig(tier).model }));
-  console.log(`Planned live calls: ${calls * runs.length} (transient failures may trigger retries).`);
+  console.log(`Planned ${process.env.LLM_MOCK === "1" ? "mock" : "live"} calls: ${calls * runs.length} (transient failures may trigger retries).`);
   const rows = [];
   let started = false;
   for (const { tier, model } of runs) {

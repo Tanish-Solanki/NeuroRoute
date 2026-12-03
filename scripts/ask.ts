@@ -7,7 +7,7 @@ import { describeError, redactSecrets } from "../src/core/errors";
 import { runToResult } from "../src/core/orchestrator";
 import { PathName } from "../src/core/types";
 
-config({ path: ".env.local", quiet: true });
+if (process.env.LLM_MOCK !== "1") config({ path: ".env.local", quiet: true });
 
 async function main() {
   const { values, positionals } = parseArgs({

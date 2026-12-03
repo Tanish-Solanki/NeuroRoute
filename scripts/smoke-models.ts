@@ -1,7 +1,7 @@
 import { config } from "dotenv";
 import { callLLM } from "../src/core/llm";
 
-config({ path: ".env.local" });
+if (process.env.LLM_MOCK !== "1") config({ path: ".env.local", quiet: true });
 
 async function main() {
   for (const tier of ["small", "medium", "large"] as const) {
