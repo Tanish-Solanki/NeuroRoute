@@ -60,7 +60,7 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
     let selected: Plan;
     let needsTool = false, needsRetrieval = true;
     let reviewReason: string | undefined;
-    if (opts.forcePath) selected = pathPlan(opts.forcePath, false, "The caller selected this path.");
+    if (opts.forcePath) selected = pathPlan(opts.forcePath, opts.forcePath === "deep", "The caller selected this path.");
     else {
       const { estimate } = await attempt("fast", "estimate", () => (deps.estimateQuery ?? estimateQuery)(query),
         result => result.step ? [result.step] : []);

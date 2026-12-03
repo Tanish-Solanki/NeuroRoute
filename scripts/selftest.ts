@@ -161,6 +161,7 @@ async function main() {
   await testEscalation();
   await testDashboardStream();
   await testLiveRunRegressions();
+  await testBenchmark();
   console.log(`selftest: ${passed}/${total} passed`);
 }
 
@@ -378,8 +379,8 @@ async function testLiveRunRegressions() {
   for (const [provider, id, thinking] of [
     ["google", model, "default"], ["google", model, "unknown"], ["openai", model, "low"],
     ["anthropic", model, "high"], ["google", "gemini-3-pro-preview", "minimal"], ["google", "gemini-2.0-flash", "low"],
-  ]) await check("omit thinking " + [provider,id,thinking].join(" "), () => assert.equal(thinkingOptions(provider,id,thinking), undefined));
-  await check("supported Google thinking level", () => assert.deepEqual(thinkingOptions("google",model,"minimal"),
+  ]) await check("omit thinking " + [provider,id,thinking].join(" "), async () => assert.equal(await thinkingOptions(provider,id,thinking), undefined));
+  await check("supported Google thinking level", async () => assert.deepEqual(await thinkingOptions("google",model,"minimal"),
     { google: { thinkingConfig: { thinkingLevel: "minimal" } } }));
   await check("thinking changes cache key", () => assert.notEqual(modelCacheKey(model,{prompt:"hello"},"low"), modelCacheKey(model,{prompt:"hello"},"high")));
   await check("deep planner requests calculated total", () => assert.match(deepPrompt, /every arithmetic step, including the final total[^\n]+CALC:/));
@@ -416,6 +417,72 @@ async function testLiveRunRegressions() {
     const { result } = await simulate({ minConfidence: 0.99 }, { scores: { fast: 0.9, standard: 1 } });
     assert.deepEqual(result?.pathsTried, ["fast","standard"]);
   });
+}
+
+async function testBenchmark() {
+  const { callLLM } = await import("../src/core/llm");
+  const { scoreAnswer } = await import("../src/bench/scoring");
+  const { wilson95, percentile } = await import("../src/bench/stats");
+  const { summarize, pendingPairs } = await import("../src/bench/summarize");
+  const { Summary } = await import("../src/bench/schema");
+  const { existsSync, readdirSync } = await import("node:fs");
+  const countCache = () => existsSync("cache") ? readdirSync("cache", { recursive: true }).length : 0;
+  const fetch = globalThis.fetch;
+  const keys = ["LLM_MOCK", "MOCK_FAIL_TIERS", "MODEL_SMALL", "PRICE_SMALL_IN", "PRICE_SMALL_OUT", "GOOGLE_GENERATIVE_AI_API_KEY"];
+  const previous = keys.map(k => process.env[k]);
+  try {
+    globalThis.fetch = async () => { throw new Error("Unexpected network request"); };
+    for (const key of keys) delete process.env[key];
+    process.env.LLM_MOCK = "1";
+    const options = { tier: "small" as const, prompt: "PayNest policy excerpts:\nLimits\nDaily limit is $500.\n\nCustomer question:\nWhat is the limit?" };
+    const cacheBefore = countCache();
+    const first = await callLLM(options);
+    await check("deterministic offline reply", async () => assert.deepEqual(await callLLM(options), first));
+    await check("mock pricing", () => assert.equal(first.costUsd, (0.25 * first.inputTokens + 1.5 * first.outputTokens) / 1e6));
+    await check("mock bypasses disk cache", () => assert.equal(countCache(), cacheBefore));
+    await check("mock abstention marker", async () => assert.equal(scoreAnswer((await callLLM({ ...options, prompt: options.prompt + " [mock:abstain]" })).text, ["limit"]).abstained, true));
+    await check("tier failure injection", async () => {
+      process.env.MOCK_FAIL_TIERS = "small";
+      await assert.rejects(callLLM(options), { statusCode: 503, isRetryable: true });
+      assert.ok((await callLLM({ ...options, tier: "medium" })).text);
+    });
+    delete process.env.LLM_MOCK;
+    await check("original cache key", () => assert.equal(modelCacheKey("google:model", { prompt: "hello" }, "default"), "56f8934cf8abe9d293b86965ed8dbf489d52caaceb544f6baada1e7527846a03"));
+    await check("normalized numeric answer", () => assert.equal(scoreAnswer("$2,553.", ["2,553", "2553"]).correct, true));
+    await check("partial coverage", () => assert.equal(scoreAnswer("a fee", ["fee", "limit"]).coverage, 0.5));
+    await check("empty answer incorrect", () => assert.equal(scoreAnswer("(empty response)", ["response"]).coverage, 0));
+    await check("Wilson interval", () => { const ci = wilson95(7, 10)!; assert.ok(Math.abs(ci[0] - 0.397) < 0.005 && Math.abs(ci[1] - 0.892) < 0.005); assert.equal(wilson95(0, 0), null); });
+    await check("interpolated percentiles", () => { assert.equal(percentile([1, 2, 3, 4, 5], 50), 3); assert.equal(percentile([1, 2, 3, 4, 5], 90), 4.6); assert.equal(percentile([], 90), null); });
+    const model = { model: "mock:model", priceIn: 1, priceOut: 2, thinking: "default" };
+    const meta: import("../src/bench/schema").RunMeta = {
+      version: 1, runId: "test", createdAt: "fixture", mock: true, split: "all", gitHash: "unknown",
+      dirty: "unknown", models: { small: model, medium: model, large: model }, thresholds: { confidenceThresholds: { fast: 0.7, standard: 0.7, deep: 0.6 }, noEvidenceRetrieval: 0.1, maxEscalations: 2 },
+      estimator: "hybrid", systems: ["large", "neuroroute"], queryCount: 2, queryIds: ["q01", "q02"]
+    };
+    const row: import("../src/bench/schema").BenchRecord = {
+      runId: "test", system: "neuroroute", id: "q01", tier: "easy", split: "dev", computed: false,
+      query: "a", gold: "b", answer: "b", correct: true, coverage: 1, abstained: false, costUsd: 1, inputTokens: 1, outputTokens: 1, modelLatencyMs: 100, wallClockMs: 1,
+      modelCalls: 1, cachedCalls: 0, pathTaken: "fast", pathsTried: ["fast"], escalations: 0, confidence: 1, needsReview: false, reviewReason: null, estimatorDecision: "rules_only", error: null
+    };
+    const rows = [row, { ...row, id: "q02", tier: "hard" as const, error: "offline", modelLatencyMs: 200 },
+      { ...row, system: "large" as const, correct: false, costUsd: 2 }, { ...row, id: "q02", system: "large" as const, tier: "hard" as const, costUsd: 2 }];
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = "test-key-1234567890";
+    const summary = summarize(rows, meta);
+    await check("summary costs, errors, accuracy and tiers", () => {
+      const group = summary.systems.find(s => s.system === "neuroroute")!;
+      assert.equal(group.overall.accuracy, 0.5); assert.equal(group.overall.totalCostUsd, 2); assert.equal(group.overall.p90, 100);
+      assert.equal(group.perTier.hard.errors, 1); assert.equal(group.perTier.moderate.n, 0);
+    });
+    await check("paired comparisons", () => assert.deepEqual(summary.comparisons, [{ baseline: "large", n: 2, costSavingsPct: 50, accuracyDeltaPoints: 0, onlyNeuroRouteCorrect: 1, onlyBaselineCorrect: 1 }]));
+    await check("unpaired comparisons omitted", () => assert.equal(summarize(rows.slice(0, -1), meta).comparisons.length, 0));
+    await check("summary schema", () => { assert.ok(Summary.safeParse(summary).success); assert.ok(!Summary.safeParse({ ...summary, meta: undefined }).success); });
+    await check("summary hygiene", () => assert.ok(!JSON.stringify(summary).includes("test-key-1234567890")));
+    await check("resume skips finished pairs", () => assert.deepEqual(pendingPairs(["q01", "q02"], ["small", "large"], new Set(["small/q01", "large/q02"])),
+      [{ id: "q01", system: "large" }, { id: "q02", system: "small" }]));
+  } finally {
+    globalThis.fetch = fetch;
+    keys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; });
+  }
 }
 
 void main();

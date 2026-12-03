@@ -29,3 +29,5 @@ yarn-error.log*
 next-env.d.ts
 !.env.example
 logs/
+results/*
+!results/latest/
