@@ -1,5 +1,7 @@
 import type { Tier } from "../config";
 import { callLLM } from "../llm";
+import { fastPrompt } from "../prompts";
+import { retrieve } from "../retrieval";
 import type { ExecResult, Plan } from "../types";
 
 export async function executeCall(tier: Tier, plan: Plan, system: string, prompt: string): Promise<ExecResult> {
@@ -15,6 +17,17 @@ export async function executeCall(tier: Tier, plan: Plan, system: string, prompt
   };
 }
 
-export function runFast(query: string, plan: Plan) {
-  return executeCall("small", plan, "You are a PayNest support assistant. Answer briefly. Avoid guessing bank policies.", query);
+export function withContext(query: string, k: number) {
+  const chunks = retrieve(query, k);
+  const context = chunks.map(chunk => chunk.title + "\n" + chunk.text).join("\n\n");
+  return {
+    prompt: `PayNest policy excerpts:\n${context}\n\nCustomer question:\n${query}`,
+    retrieved: chunks.map(({ docId, title, score }) => ({ docId, title, score })),
+  };
+}
+
+export async function runFast(query: string, plan: Plan) {
+  const { prompt, retrieved } = withContext(query, 2);
+  const result = await executeCall("small", plan, fastPrompt, prompt);
+  return { ...result, retrieved };
 }
