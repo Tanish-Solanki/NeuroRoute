@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 
-export const metadata: Metadata = { title: "NeuroRoute" };
+export const metadata: Metadata = {
+  title: "NeuroRoute",
+  description: "Adaptive AI router that gives every request the compute it needs.",
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
