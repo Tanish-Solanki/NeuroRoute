@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createSseParser, formatSse } from "../src/lib/sse";
+import { reduceEvent, startRun } from "../src/lib/runState";
 import { computeConfidence, groundingScore } from "../src/core/confidence";
 import { groundingReject, maxTotalModelCalls } from "../src/core/config";
 import { runQuery } from "../src/core/orchestrator";
@@ -155,6 +157,7 @@ async function main() {
   await check("daily transfer limit retrieval", () => assert.equal(retrieve("daily transfer limit", 3)[0]?.docId, "daily-limits"));
   await testConfidence();
   await testEscalation();
+  await testDashboardStream();
   console.log(`selftest: ${passed}/${total} passed`);
 }
 
@@ -292,6 +295,70 @@ async function testEscalation() {
     assert.equal(result?.trace.length, maxTotalModelCalls);
     assert.equal(result?.needsReview, true);
     assert.equal(result?.escalations, 0);
+  });
+}
+
+async function testDashboardStream() {
+  const frame = 'data: {"type":"done"}\n\n';
+  const done = { type: "done" };
+  await check("one SSE event", () => assert.deepEqual(createSseParser().push(frame), [done]));
+  await check("split SSE event", () => {
+    const parser = createSseParser();
+    assert.deepEqual(parser.push(frame.slice(0, 12)), []);
+    assert.deepEqual(parser.push(frame.slice(12)), [done]);
+  });
+  await check("two SSE events in one chunk", () => assert.deepEqual(createSseParser().push(frame + frame), [done, done]));
+  await check("split CRLF delimiter", () => {
+    const parser = createSseParser();
+    assert.deepEqual(parser.push(frame.replaceAll("\n", "\r\n").slice(0, -1)), []);
+    assert.deepEqual(parser.push("\n"), [done]);
+  });
+  await check("trailing partial frame", () => {
+    const parser = createSseParser();
+    assert.deepEqual(parser.push(frame + "da"), [done]);
+    assert.deepEqual(parser.push(frame.slice(2)), [done]);
+  });
+  await check("skip malformed frames and comments", () => assert.deepEqual(createSseParser().push("data: {\n\n: ping\n\n" + frame), [done]));
+  await check("formatter and parser round trip", () => {
+    const e = { type: "error", message: "Two lines\nand a quote \"." } as const;
+    assert.deepEqual(createSseParser().push(formatSse(e)), [e]);
+  });
+  const start = startRun("fixture", "adaptive", 0);
+  await check("easy run reducer", async () => {
+    const { events, result } = await simulate();
+    const s = events.filter(e => e.type !== "step" || e.step.name !== "estimate").reduce(reduceEvent, start);
+    assert.equal(s.status, "done");
+    assert.deepEqual(s.attempts.map(a => [a.path, a.state]), [["fast", "done"]]);
+    assert.equal(s.escalations.length, 0);
+    assert.equal(s.final?.answer, result?.answer);
+    assert.deepEqual(s.totals, { costUsd: 2, modelLatencyMs: 20, inputTokens: 6, outputTokens: 4, calls: 2 });
+  });
+  await check("escalation reducer preserves spent calls", async () => {
+    const { events, result } = await simulate({}, { scores: { fast: 0.4 } });
+    const s = events.reduce(reduceEvent, start);
+    assert.deepEqual(s.attempts.map(a => [a.path, a.state]), [["router","done"],["fast","abandoned"],["standard","done"]]);
+    assert.equal(s.escalations.length, 1);
+    assert.equal(s.totals.costUsd, result?.costUsd);
+    assert.equal(s.totals.calls, 5);
+  });
+  await check("reducer surfaces stream errors", () => {
+    const s = reduceEvent(start, { type: "error", message: "Failed", details: "Example" });
+    assert.equal(s.status, "error");
+    assert.equal(s.details, "Example");
+  });
+  await check("failed attempt and local tool accounting", async () => {
+    const { events } = await simulate({}, { fail: "fast" });
+    const s = events.reduce(reduceEvent, start);
+    assert.equal(s.attempts.find(a => a.path === "fast")?.state, "failed");
+    const step: StepRecord = { name: "tool:calculator", path: "deep", model: "local",
+      inputTokens: 0, outputTokens: 0, costUsd: 0, cached: false, latencyMs: 0.35 };
+    const local = reduceEvent(start, { type: "step", step });
+    assert.equal(local.totals.calls, 0);
+    assert.equal(local.attempts[0].steps[0], step);
+  });
+  await check("unknown stream event ignored", () => {
+    const [event] = createSseParser().push('data: {"type":"future"}\n\n');
+    assert.equal(reduceEvent(start, event), start);
   });
 }
 
