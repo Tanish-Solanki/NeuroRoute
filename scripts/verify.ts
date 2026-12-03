@@ -10,7 +10,7 @@ function check(name: string, operation: () => void) {
   try { operation(); } catch { status = "FAIL"; process.exitCode = 1; }
   rows.push({ check: name, status, seconds: ((performance.now() - start) / 1000).toFixed(2) });
 }
-const steps = ["lint", "typecheck", "selftest", "bench:check", "bench:mock"];
+const steps = ["lint", "typecheck", "selftest", "bench:check", "bench:mock", "bench:audit -- mock-check --check"];
 if (!process.argv.includes("--skip-build")) steps.push("build");
 for (const step of steps) check(step, () => {
   const result = spawnSync("npm run " + step, { shell: true, stdio: "inherit", env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" } });

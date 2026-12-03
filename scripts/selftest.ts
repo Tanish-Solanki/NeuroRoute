@@ -477,6 +477,62 @@ async function testBenchmark() {
     await check("unpaired comparisons omitted", () => assert.equal(summarize(rows.slice(0, -1), meta).comparisons.length, 0));
     await check("summary schema", () => { assert.ok(Summary.safeParse(summary).success); assert.ok(!Summary.safeParse({ ...summary, meta: undefined }).success); });
     await check("summary hygiene", () => assert.ok(!JSON.stringify(summary).includes("test-key-1234567890")));
+    const { resolveRunName } = await import("../src/bench/runDir");
+    const { buildView } = await import("../src/bench/view");
+    const { BenchRecord } = await import("../src/bench/schema");
+    const { loadRun } = await import("../src/lib/benchLoader");
+    for (const name of ["latest", "mock-check", "2026-12-03T11-24-23-623Z"]) {
+      await check("safe run name " + name, () => assert.equal(resolveRunName(name), name));
+    }
+    for (const name of ["", "..", "a/b", "a\\b", "C:\\x", "/etc", "a b", "a".repeat(82)]) {
+      await check("invalid run name " + name, () => assert.equal(resolveRunName(name), null));
+    }
+    await check("old and retried benchmark files parse", () => {
+      for (const record of [row, { ...row, retried: true }]) assert.ok(BenchRecord.safeParse(record).success);
+      assert.ok(!BenchRecord.safeParse({ ...row, correct: undefined }).success);
+      for (const m of [meta, { ...meta, retriedRecords: 1 }]) assert.ok(Summary.safeParse({ ...summary, meta: m }).success);
+    });
+    await check("retry adds only previous errors to pending work", () => {
+      const done = new Set(["large/q01", "large/q02"]);
+      assert.deepEqual(pendingPairs(meta.queryIds, ["large"], done), []);
+      assert.deepEqual(pendingPairs([...meta.queryIds,"q03"], ["large"], done, new Set(["large/q02"])),
+        [{ id:"q02", system:"large" }, { id:"q03", system:"large" }]);
+    });
+    const viewRows = rows.map((r,i) => i === 3 ? { ...r, correct:false } : r);
+    const view = buildView(summarize(viewRows, meta), viewRows);
+    await check("results view groups, costs, errors and query outcomes", () => {
+      const router = view.systems[1];
+      assert.equal(router.accuracy, 0.5);
+      assert.equal(router.totalCostUsd, 2);
+      assert.equal(view.highlight?.system, "neuroroute");
+      assert.equal(view.highlight?.costPerCorrectUsd, 2);
+      assert.deepEqual(view.byTier.filter(t => t.system === "neuroroute").map(t => [t.accuracy,t.n]), [[1,1],[null,0],[0,1]]);
+      assert.deepEqual(view.explorer.onlyOneRight, ["q01"]);
+      assert.deepEqual(view.explorer.allWrong, ["q02"]);
+      assert.deepEqual(view.explorer.withErrors, ["q02"]);
+      assert.equal(view.comparisons[0].onlyNeuroRouteCorrect, 1);
+      assert.equal(view.comparisons[0].onlyBaselineCorrect, 0);
+      assert.equal(view.comparisons[0].costDeltaPct, -50);
+      assert.match(view.comparisons[0].interpretation, /cost 50.0% less/);
+      assert.match(view.comparisons[0].interpretation, /may be chance/);
+      assert.ok(!JSON.stringify(view).includes("test-key-1234567890"));
+    });
+    await check("unpaired and expensive comparisons", () => {
+      const unpaired = buildView(summary, rows.slice(0,-1));
+      assert.ok(unpaired.header.flags.differentIdSets);
+      assert.equal(unpaired.comparisons.length, 0);
+      const expensive = buildView(summary, rows.map(r => r.system === "neuroroute" ? { ...r, costUsd:10 } : r));
+      assert.match(expensive.comparisons[0].interpretation, /more/);
+      assert.doesNotMatch(expensive.comparisons[0].interpretation, /better/);
+    });
+    await check("missing benchmark has a path-free reason", async () => {
+      const missing = await loadRun("selftest-missing-run");
+      assert.ok(!missing.ok);
+      assert.equal(missing.reason, "not found");
+    });
+    if (existsSync("results/mock-check/summary.json")) {
+      await check("load mock benchmark", async () => assert.ok((await loadRun("mock-check")).ok));
+    } else console.log("Skipping mock loader fixture until bench:mock creates it.");
     await check("resume skips finished pairs", () => assert.deepEqual(pendingPairs(["q01", "q02"], ["small", "large"], new Set(["small/q01", "large/q02"])),
       [{ id: "q01", system: "large" }, { id: "q02", system: "small" }]));
   } finally {
