@@ -1,3 +1,4 @@
+import { describeError, PipelineError } from "./errors";
 import { estimateQuery } from "./estimator";
 import { runDeep } from "./executors/deep";
 import { runFast } from "./executors/fast";
@@ -41,7 +42,7 @@ export async function* runQuery(query: string, opts: Options = {}): AsyncGenerat
     }
     yield { type: "final", result: {
       query, answer, pathTaken: selected.path, escalations: 0, confidence: null,
-      latencyMs, wallClockMs: Math.round(performance.now() - start),
+      latencyMs: Math.round(latencyMs), wallClockMs: Math.round(performance.now() - start),
       inputTokens, outputTokens, costUsd, trace,
     } };
   } catch (error) {
@@ -49,14 +50,14 @@ export async function* runQuery(query: string, opts: Options = {}): AsyncGenerat
     const message = error instanceof Error && error.constructor === Error &&
       /^(Enter a question\.|Missing environment variable (MODEL|PRICE)_[A-Z_]+)$/.test(error.message)
       ? error.message : "Query execution failed. Check the selected model configuration and provider availability.";
-    yield { type: "error", message };
+    yield { type: "error", message, details: describeError(error) };
   }
 }
 
 export async function runToResult(query: string, opts?: Options, onEvent?: (event: StepEvent) => void): Promise<Result> {
   for await (const event of runQuery(query, opts)) {
     onEvent?.(event);
-    if (event.type === "error") throw new Error(event.message);
+    if (event.type === "error") throw new PipelineError(event.message, event.details);
     if (event.type === "final") {
       await logResult(event.result);
       return event.result;

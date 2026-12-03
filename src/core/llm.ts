@@ -7,6 +7,7 @@ import { openai } from "@ai-sdk/openai";
 import { generateText } from "ai";
 import { z } from "zod";
 import { getTierConfig, type Tier } from "./config";
+import { isRetryableError } from "./errors";
 
 const providers = { anthropic, google, openai };
 const response = z.object({
@@ -51,6 +52,10 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
   }
 
   const languageModel = providers[provider](modelId);
+  const timeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? 60_000);
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
+    throw new Error("LLM_TIMEOUT_MS must be a positive 32-bit integer");
+  }
   const start = performance.now();
   for (let attempt = 0; ; attempt++) {
     let result;
@@ -58,11 +63,11 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
       result = await generateText({
         model: languageModel, system, prompt, maxOutputTokens: maxTokens, temperature,
         maxRetries: 0,
-        abortSignal: AbortSignal.timeout(60_000),
+        abortSignal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      if (attempt >= 2) throw error;
-      await delay(250 * (attempt + 1));
+      if (attempt >= 2 || !isRetryableError(error)) throw error;
+      await delay(attempt === 0 ? 1000 : 3000);
       continue;
     }
     const inputTokens = result.usage.inputTokens ?? 0;

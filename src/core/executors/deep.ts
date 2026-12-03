@@ -24,7 +24,7 @@ export async function runDeep(query: string, plan: Plan) {
       }
       notes.push(note);
       steps.push({ name: "tool:calculator", path: "deep", model: "local", inputTokens: 0,
-        outputTokens: 0, costUsd: 0, cached: false, latencyMs: performance.now() - start, note });
+        outputTokens: 0, costUsd: 0, cached: false, latencyMs: Number((performance.now() - start).toFixed(2)), note });
     }
     if (requests.length > capacity) notes.push("Remaining calculations skipped: step budget exhausted.");
     const final = await executeCall("large", plan, deepPrompt,
