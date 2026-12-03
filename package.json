@@ -9,6 +9,7 @@
     "lint": "eslint",
     "smoke": "tsx scripts/smoke-models.ts",
     "ask": "tsx scripts/ask.ts",
+    "probe": "tsx scripts/probe-latency.ts",
     "selftest": "tsx scripts/selftest.ts",
     "typecheck": "tsc --noEmit"
   },
