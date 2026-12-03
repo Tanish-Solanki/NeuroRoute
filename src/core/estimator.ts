@@ -1,9 +1,11 @@
-import type { Estimate } from "./types";
+import { callLLM } from "./llm";
+import { estimatorPrompt } from "./prompts";
+import { Estimate, type StepRecord } from "./types";
 
-export function estimate(query: string): Estimate {
+export function estimateRules(query: string): Estimate {
   const text = query.trim().toLowerCase();
   if (/^(hi|hello|hey|thanks|thank you|good (morning|evening))[!.\s]*$/.test(text)) {
-    return { difficulty: 0, risk: 0, needsTool: false, needsRetrieval: false, reasons: ["Short greeting or thanks."] };
+    return { source: "rules", difficulty: 0, risk: 0, needsTool: false, needsRetrieval: false, reasons: ["Short greeting or thanks."] };
   }
 
   const reasons: string[] = [];
@@ -31,5 +33,62 @@ export function estimate(query: string): Estimate {
     reasons.push("Contains multiple question parts.");
   }
   if (!reasons.length) reasons.push("Short general request.");
-  return { difficulty: Math.min(1, difficulty), risk, needsTool, needsRetrieval, reasons };
+  return { source: "rules", difficulty: Math.min(1, difficulty), risk, needsTool, needsRetrieval, reasons };
+}
+
+const scores = Estimate.omit({ source: true });
+
+export function parseEstimateJson(text: string): Estimate | null {
+  // Ignore prose and fence markers outside the first object. Braces inside strings are data.
+  const start = text.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0, quoted = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (quoted && c === "\\") { i++; continue; }
+    if (c === '"') quoted = !quoted;
+    if (quoted) continue;
+    if (c === "{") depth++;
+    if (c === "}" && --depth === 0) {
+      try {
+        const estimate = scores.parse(JSON.parse(text.slice(start, i + 1)));
+        if (!estimate.reasons.length) return null;
+        return { ...estimate, reasons: estimate.reasons.slice(0, 3) };
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+type Dependencies = { call?: typeof callLLM };
+type Assessment = { estimate: Estimate; step: StepRecord | null };
+
+export async function estimateLLM(query: string, deps: Dependencies = {}) {
+  const { text, ...metrics } = await (deps.call ?? callLLM)({
+    tier: "small", temperature: 0, maxTokens: 600, system: estimatorPrompt, prompt: query,
+  });
+  const parsed = parseEstimateJson(text);
+  if (!parsed) throw new Error("Invalid estimator response");
+  const estimate: Estimate = { ...parsed, source: "llm" };
+  const step: StepRecord = { name: "estimate", path: "fast", ...metrics };
+  return { estimate, step };
+}
+
+export async function estimateQuery(query: string, deps?: Dependencies): Promise<Assessment> {
+  const rules = estimateRules(query);
+  if (process.env.ESTIMATOR === "rules") return { estimate: rules, step: null };
+  try {
+    const { estimate, step } = await estimateLLM(query, deps);
+    estimate.risk = Math.max(estimate.risk, rules.risk);
+    const reasons = new Set(estimate.reasons.map(reason => reason.trim().toLowerCase()));
+    for (const signal of rules.reasons) {
+      if (!reasons.has(signal.toLowerCase())) estimate.reasons.push(signal);
+    }
+    return { estimate, step };
+  } catch {
+    rules.reasons.push("Estimator unavailable or invalid; used rule fallback.");
+    return { estimate: rules, step: null };
+  }
 }

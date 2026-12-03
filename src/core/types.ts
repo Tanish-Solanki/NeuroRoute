@@ -7,6 +7,7 @@ export const PathName = z.enum(["fast", "standard", "deep"]);
 export type PathName = z.infer<typeof PathName>;
 
 export const Estimate = z.object({
+  source: z.enum(["llm", "rules"]).optional(),
   difficulty: probability,
   risk: probability,
   needsRetrieval: z.boolean(),
