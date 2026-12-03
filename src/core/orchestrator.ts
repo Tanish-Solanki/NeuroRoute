@@ -1,10 +1,10 @@
-import { estimate } from "./estimator";
+import { estimateQuery } from "./estimator";
 import { runDeep } from "./executors/deep";
 import { runFast } from "./executors/fast";
 import { runStandard } from "./executors/standard";
 import { pathPlan, plan } from "./planner";
 import { logResult } from "./tracker";
-import type { PathName, Result, StepEvent } from "./types";
+import type { PathName, Result, StepEvent, StepRecord } from "./types";
 
 type Options = { forcePath?: PathName };
 const executors = { fast: runFast, standard: runStandard, deep: runDeep };
@@ -14,29 +14,35 @@ export async function* runQuery(query: string, opts: Options = {}): AsyncGenerat
   try {
     if (!query.trim()) throw new Error("Enter a question.");
     let selected;
+    const trace: StepRecord[] = [];
     if (opts.forcePath) {
       selected = pathPlan(opts.forcePath, false, "The caller selected this path.");
     } else {
-      const assessment = estimate(query);
+      const { estimate: assessment, step } = await estimateQuery(query);
+      if (step) {
+        trace.push(step);
+        yield { type: "step", step };
+      }
       yield { type: "estimate", estimate: assessment };
       selected = plan(assessment);
     }
     yield { type: "plan", plan: selected };
     const { answer, steps } = await executors[selected.path](query, selected);
+    trace.push(...steps);
+    for (const step of steps) yield { type: "step", step };
     let inputTokens = 0, outputTokens = 0, costUsd = 0;
     let latencyMs = 0;
-    for (const step of steps) {
+    for (const step of trace) {
       // Cached steps retain the original model latency for comparable benchmarks.
       latencyMs += step.latencyMs;
       inputTokens += step.inputTokens;
       outputTokens += step.outputTokens;
       costUsd += step.costUsd;
-      yield { type: "step", step };
     }
     yield { type: "final", result: {
       query, answer, pathTaken: selected.path, escalations: 0, confidence: null,
       latencyMs, wallClockMs: Math.round(performance.now() - start),
-      inputTokens, outputTokens, costUsd, trace: steps,
+      inputTokens, outputTokens, costUsd, trace,
     } };
   } catch (error) {
     // Provider errors can contain sensitive request details.
