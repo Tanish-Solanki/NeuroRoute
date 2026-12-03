@@ -8,6 +8,7 @@ import { generateText } from "ai";
 import { z } from "zod";
 import { getTierConfig, type Tier } from "./config";
 import { isRetryableError } from "./errors";
+import { callBudget } from "./call-budget";
 
 const providers = { anthropic, google, openai };
 const response = z.object({
@@ -48,7 +49,12 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
   const path = `cache/${key}.json`;
   if (enabled) {
     const hit = await readCache(path);
-    if (hit) return { ...hit, cached: true };
+    if (hit) {
+      callBudget.getStore()?.reserve();
+      const entry = { ...hit, cached: true };
+      callBudget.getStore()?.complete(entry);
+      return entry;
+    }
   }
 
   const languageModel = providers[provider](modelId);
@@ -58,6 +64,7 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
   }
   const start = performance.now();
   for (let attempt = 0; ; attempt++) {
+    callBudget.getStore()?.reserve();
     let result;
     try {
       result = await generateText({
@@ -77,6 +84,7 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
       latencyMs: Math.round(performance.now() - start),
       costUsd: (inputTokens * priceIn + outputTokens * priceOut) / 1_000_000,
     };
+    callBudget.getStore()?.complete(entry);
     if (enabled) {
       await mkdir("cache", { recursive: true });
       const temporary = `${path}.${randomUUID()}.tmp`;

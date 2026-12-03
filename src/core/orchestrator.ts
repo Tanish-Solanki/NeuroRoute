@@ -1,3 +1,6 @@
+import { callBudget } from "./call-budget";
+import { computeConfidence } from "./confidence";
+import { confidenceThresholds, maxEscalations, maxTotalModelCalls } from "./config";
 import { describeError, PipelineError } from "./errors";
 import { estimateQuery } from "./estimator";
 import { runDeep } from "./executors/deep";
@@ -5,57 +8,127 @@ import { runFast } from "./executors/fast";
 import { runStandard } from "./executors/standard";
 import { pathPlan, plan } from "./planner";
 import { logResult } from "./tracker";
-import type { PathName, Result, StepEvent, StepRecord } from "./types";
+import type { ExecResult, PathName, Plan, Result, StepEvent, StepRecord } from "./types";
 
-type Options = { forcePath?: PathName };
+type Options = {
+  forcePath?: PathName; escalate?: boolean; minConfidence?: number; withConfidence?: boolean;
+  onAttempt?: (path: PathName, answer: string) => void;
+};
+type Executor = (query: string, plan: Plan) => Promise<ExecResult>;
+type Dependencies = {
+  estimateQuery?: typeof estimateQuery; executors?: Partial<Record<PathName, Executor>>;
+  computeConfidence?: typeof computeConfidence;
+};
 const executors = { fast: runFast, standard: runStandard, deep: runDeep };
+const nextPath = { fast: "standard", standard: "deep", deep: null } as const;
 
-export async function* runQuery(query: string, opts: Options = {}): AsyncGenerator<StepEvent> {
+export async function* runQuery(query: string, opts: Options = {}, deps: Dependencies = {}): AsyncGenerator<StepEvent> {
   const start = performance.now();
+  const trace: StepRecord[] = [];
+  const pathsTried: PathName[] = [];
+  const escalationReasons: string[] = [];
+  let calls = 0;
+  const reserve = () => {
+    if (calls >= maxTotalModelCalls) throw new Error("Model call budget exhausted");
+    calls++;
+  };
+
+  // Preserve completed model calls even if a later call fails or its JSON is unusable.
+  async function attempt<T>(path: PathName, name: string, run: () => Promise<T>, stepsOf: (value: T) => StepRecord[]) {
+    const completed: StepRecord[] = [];
+    const before = calls;
+    let steps: StepRecord[] = [];
+    try {
+      const value = await callBudget.run({ reserve, complete: ({ model, cached, latencyMs, costUsd, inputTokens, outputTokens }) => {
+        completed.push({ path, name, model, cached, latencyMs, costUsd, inputTokens, outputTokens });
+      } }, run);
+      steps = stepsOf(value);
+      return value;
+    } catch (err) {
+      if (calls === before && calls < maxTotalModelCalls) calls++;
+      throw err;
+    } finally {
+      if (!steps.length) steps = completed;
+      // Injected executors report calls through steps instead of the LLM wrapper.
+      calls = Math.max(calls, before + steps.filter(s => !s.name.startsWith("tool:")).length);
+      trace.push(...steps);
+    }
+  }
+
   try {
     if (!query.trim()) throw new Error("Enter a question.");
-    let selected;
-    const trace: StepRecord[] = [];
-    if (opts.forcePath) {
-      selected = pathPlan(opts.forcePath, false, "The caller selected this path.");
-    } else {
-      const { estimate: assessment, step } = await estimateQuery(query);
-      if (step) {
-        trace.push(step);
-        yield { type: "step", step };
-      }
-      yield { type: "estimate", estimate: assessment };
-      selected = plan(assessment);
+    let selected: Plan;
+    let needsTool = false;
+    if (opts.forcePath) selected = pathPlan(opts.forcePath, false, "The caller selected this path.");
+    else {
+      const { estimate } = await attempt("fast", "estimate", () => (deps.estimateQuery ?? estimateQuery)(query),
+        result => result.step ? [result.step] : []);
+      for (const step of trace) yield { type: "step", step };
+      yield { type: "estimate", estimate };
+      needsTool = estimate.needsTool;
+      selected = plan(estimate);
     }
     yield { type: "plan", plan: selected };
-    const { answer, steps } = await executors[selected.path](query, selected);
-    trace.push(...steps);
-    for (const step of steps) yield { type: "step", step };
-    let inputTokens = 0, outputTokens = 0, costUsd = 0;
-    let latencyMs = 0;
-    for (const step of trace) {
-      // Cached steps retain the original model latency for comparable benchmarks.
-      latencyMs += step.latencyMs;
-      inputTokens += step.inputTokens;
-      outputTokens += step.outputTokens;
-      costUsd += step.costUsd;
+    let answer = "", confidence: number | null = null, needsReview = false;
+    for (;;) {
+      const path = selected.path;
+      pathsTried.push(path);
+      const next = nextPath[path];
+      const canEscalate = () => !opts.forcePath && opts.escalate !== false &&
+        escalationReasons.length < maxEscalations && calls < maxTotalModelCalls;
+      const offset = trace.length;
+      let output: ExecResult;
+      try {
+        const execute = deps.executors?.[path] ?? executors[path];
+        const budgetedPlan = calls + 1 === maxTotalModelCalls ? { ...selected, maxSteps: 1 } : selected;
+        output = await attempt(path, "answer", () => execute(query, budgetedPlan), result => result.steps);
+      } catch (err) {
+        for (const step of trace.slice(offset)) yield { type: "step", step };
+        if (!next || !canEscalate()) throw err;
+        const details = describeError(err);
+        const summary = details.split("\n").find(line => line.startsWith("message:")) ?? details;
+        const reason = `Executor failed: ${summary.slice(0, 200)}`;
+        escalationReasons.push(reason);
+        yield { type: "escalate", from: path, to: next, reason };
+        selected = pathPlan(next, needsTool, reason);
+        continue;
+      }
+      for (const step of trace.slice(offset)) yield { type: "step", step };
+      answer = output.answer;
+      opts.onAttempt?.(path, answer);
+      if (opts.forcePath && !opts.withConfidence) break;
+      const verifierOffset = trace.length;
+      const assess = calls < maxTotalModelCalls ? deps.computeConfidence ?? computeConfidence : computeConfidence;
+      const assessment = await attempt(path, "verify", () => assess({
+        path, query, answer, retrieved: output.retrieved, toolOutputs: output.toolOutputs, allowVerify: calls < maxTotalModelCalls,
+      }), value => value.steps);
+      for (const step of trace.slice(verifierOffset)) yield { type: "step", step };
+      confidence = !answer.trim() || answer.trim() === "(empty response)" ? 0 : assessment.score;
+      const threshold = path === "deep" ? confidenceThresholds.deep : opts.minConfidence ?? confidenceThresholds[path];
+      yield { type: "confidence", path, score: confidence, threshold, parts: assessment.parts, abstained: assessment.abstained };
+      if (confidence >= threshold) break;
+      if (!next || !canEscalate()) { needsReview = true; break; }
+      const reason = `Confidence ${confidence.toFixed(2)} is below ${threshold.toFixed(2)}.`;
+      escalationReasons.push(reason);
+      yield { type: "escalate", from: path, to: next, reason };
+      selected = pathPlan(next, needsTool, reason);
     }
+    const sum = (key: "costUsd" | "latencyMs" | "inputTokens" | "outputTokens") => trace.reduce((n, step) => n + step[key], 0);
     yield { type: "final", result: {
-      query, answer, pathTaken: selected.path, escalations: 0, confidence: null,
-      latencyMs: Math.round(latencyMs), wallClockMs: Math.round(performance.now() - start),
-      inputTokens, outputTokens, costUsd, trace,
+      query, answer, pathTaken: selected.path, pathsTried, escalationReasons, escalations: escalationReasons.length,
+      confidence, needsReview, trace, costUsd: sum("costUsd"), inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"),
+      latencyMs: Math.round(sum("latencyMs")), wallClockMs: Math.round(performance.now() - start),
     } };
   } catch (error) {
-    // Provider errors can contain sensitive request details.
-    const message = error instanceof Error && error.constructor === Error &&
-      /^(Enter a question\.|Missing environment variable (MODEL|PRICE)_[A-Z_]+)$/.test(error.message)
-      ? error.message : "Query execution failed. Check the selected model configuration and provider availability.";
-    yield { type: "error", message, details: describeError(error) };
+    yield { type: "error", message: "Query execution failed.", details: describeError(error) };
   }
 }
 
-export async function runToResult(query: string, opts?: Options, onEvent?: (event: StepEvent) => void): Promise<Result> {
-  for await (const event of runQuery(query, opts)) {
+type Listener = (event: StepEvent) => void;
+export async function runToResult(query: string, opts?: Options, depsOrListener: Dependencies | Listener = {}, listener?: Listener): Promise<Result> {
+  const deps = typeof depsOrListener === "function" ? {} : depsOrListener;
+  const onEvent = typeof depsOrListener === "function" ? depsOrListener : listener;
+  for await (const event of runQuery(query, opts, deps)) {
     onEvent?.(event);
     if (event.type === "error") throw new PipelineError(event.message, event.details);
     if (event.type === "final") {

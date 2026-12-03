@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { computeConfidence, groundingScore } from "../src/core/confidence";
+import { groundingReject, maxTotalModelCalls } from "../src/core/config";
+import { runQuery } from "../src/core/orchestrator";
+import type { Plan, StepEvent, StepRecord } from "../src/core/types";
 import { describeError, isRetryableError } from "../src/core/errors";
 import { estimateQuery, parseEstimateJson } from "../src/core/estimator";
 import type { callLLM } from "../src/core/llm";
@@ -149,7 +153,146 @@ async function main() {
     });
   }
   await check("daily transfer limit retrieval", () => assert.equal(retrieve("daily transfer limit", 3)[0]?.docId, "daily-limits"));
+  await testConfidence();
+  await testEscalation();
   console.log(`selftest: ${passed}/${total} passed`);
+}
+
+async function testConfidence() {
+  const retrieved = [{ docId: "limits", title: "Limits", text: "You may send 5,000.", score: 0.4 }];
+  await check("normalize currency", () => assert.equal(groundingScore("The limit is $5,000", retrieved).score, 1));
+  await check("unsupported figure", () => assert.ok(groundingScore("Limit 72", retrieved).score < groundingReject));
+  await check("ground computed figures", () => assert.equal(groundingScore("$50", retrieved, ["100 * 0.5 = 50"]).score, 1));
+  await check("abstention", () => assert.deepEqual(groundingScore("I don't have that information", retrieved), { score: 0.2, abstained: true }));
+  await check("empty grounding", () => assert.equal(groundingScore("(empty response)", retrieved).score, 0));
+  for (const [path, answer, expected] of [
+    ["fast", "Limit 5000", 0], ["fast", "I cannot answer", 0],
+    ["standard", "5000 or 8000", 1], ["deep", "Limit 5000", 1],
+  ] as const) await check(`verifier policy: ${path} / ${answer}`, async () => {
+    let count = 0;
+    const result = await computeConfidence({ path, answer, retrieved, query: "Limit?", deps: { call: async () => {
+      count++;
+      return { text: '```json\n{"supported":true,"complete":true,"score":0.8}\n```', model: "fake", cached: false,
+        inputTokens: 3, outputTokens: 2, latencyMs: 7, costUsd: 0.01 };
+    } } });
+    assert.equal(count, expected);
+    assert.equal(result.parts.verifier, expected ? 0.8 : null);
+    if (result.abstained) assert.ok(result.score < 0.7);
+  });
+  for (const throws of [true, false]) await check(throws ? "verifier error" : "invalid verdict", async () => {
+    const result = await computeConfidence({ path: "deep", query: "Limit?", answer: "Limit 5000", retrieved, deps: {
+      call: async () => {
+        if (throws) throw new Error("offline");
+        return { text: "bad", model: "fake", inputTokens: 4, outputTokens: 1, latencyMs: 7, costUsd: 0.01, cached: true };
+      },
+    } });
+    assert.equal(result.parts.verifier, null);
+    assert.equal(result.score, 1);
+    assert.ok(result.steps[0].note);
+    if (!throws) assert.equal(result.steps[0].inputTokens, 4);
+  });
+}
+
+async function simulate(options: NonNullable<Parameters<typeof runQuery>[1]> = {}, settings: {
+  scores?: Partial<Record<PathName, number>>; fail?: PathName; empty?: PathName; deep?: boolean; exhaust?: boolean;
+} = {}) {
+  let estimates = 0, checks = 0;
+  const step = (path: PathName, name: string): StepRecord => ({ path, name, model: "fake", inputTokens: 3,
+    outputTokens: 2, latencyMs: 10, costUsd: 1, cached: false });
+  const execute = async (_query: string, selected: Plan) => {
+    if (selected.path === settings.fail) throw new Error("fake provider failure");
+    const length = settings.exhaust ? maxTotalModelCalls - 1 : 1;
+    return { answer: settings.empty === selected.path ? "(empty response)" : selected.path + " answer",
+      steps: Array.from({ length }, () => step(selected.path, "answer")) };
+  };
+  const events: StepEvent[] = [];
+  for await (const event of runQuery("fixture", options, {
+    estimateQuery: async () => {
+      estimates++;
+      return { estimate: { difficulty: settings.deep ? 0.9 : 0.1, risk: 0.1, needsTool: false, needsRetrieval: false, reasons: [] },
+        step: step("fast", "estimate") };
+    },
+    executors: { fast: execute, standard: execute, deep: execute },
+    computeConfidence: async ({ path }) => {
+      checks++;
+      return { score: settings.scores?.[path] ?? 0.9, parts: { grounding: 1, retrieval: 1, verifier: 1 },
+        abstained: false, steps: [step(path, "verify")] };
+    },
+  })) events.push(event);
+  const final = events.at(-1);
+  return { events, estimates, checks, result: final?.type === "final" ? final.result : undefined };
+}
+
+async function testEscalation() {
+  await check("fast accepted", async () => {
+    const { result } = await simulate();
+    assert.deepEqual(result?.pathsTried, ["fast"]);
+    assert.equal(result?.escalations, 0);
+  });
+  await check("low fast confidence retries standard and counts all usage", async () => {
+    const { result, events } = await simulate({}, { scores: { fast: 0.4 } });
+    assert.deepEqual(result?.pathsTried, ["fast", "standard"]);
+    assert.equal(result?.escalations, 1);
+    assert.equal(result?.answer, "standard answer");
+    assert.equal(result?.costUsd, 5);
+    assert.equal(result?.latencyMs, 50);
+    assert.equal(result?.inputTokens, 15);
+    assert.equal(result?.outputTokens, 10);
+    assert.deepEqual(events.map(e => e.type), ["step","estimate","plan","step","step","confidence","escalate","step","step","confidence","final"]);
+  });
+  await check("three low scores require review", async () => {
+    const { result } = await simulate({}, { scores: { fast: 0, standard: 0, deep: 0 } });
+    assert.deepEqual(result?.pathsTried, ["fast","standard","deep"]);
+    assert.equal(result?.escalations, 2);
+    assert.equal(result?.needsReview, true);
+    assert.equal(result?.confidence, 0);
+  });
+  await check("deep has no next path", async () => {
+    const { result } = await simulate({}, { deep: true, scores: { deep: 0.1 } });
+    assert.deepEqual(result?.pathsTried, ["deep"]);
+    assert.equal(result?.needsReview, true);
+  });
+  await check("executor failure escalates", async () => {
+    const { events, result } = await simulate({}, { fail: "fast" });
+    const escalation = events.find(e => e.type === "escalate");
+    assert.match(escalation?.reason ?? "", /fake provider failure/);
+    assert.equal(result?.answer, "standard answer");
+  });
+  await check("terminal executor error", async () => {
+    const { events, result } = await simulate({}, { deep: true, fail: "deep" });
+    assert.equal(result, undefined);
+    assert.equal(events.at(-1)?.type, "error");
+  });
+  await check("escalation disabled", async () => {
+    const { result } = await simulate({ escalate: false }, { scores: { fast: 0.2 } });
+    assert.deepEqual(result?.pathsTried, ["fast"]);
+    assert.equal(result?.needsReview, true);
+  });
+  await check("pure fixed baseline", async () => {
+    const { result, estimates, checks } = await simulate({ forcePath: "deep" });
+    assert.deepEqual(result?.pathsTried, ["deep"]);
+    assert.equal(estimates, 0);
+    assert.equal(checks, 0);
+    assert.equal(result?.confidence, null);
+    assert.equal(result?.costUsd, 1);
+  });
+  await check("fixed path optional confidence", async () => {
+    const { result, checks } = await simulate({ forcePath: "fast", withConfidence: true }, { scores: { fast: 0 } });
+    assert.equal(checks, 1);
+    assert.equal(result?.escalations, 0);
+  });
+  await check("empty answer overrides a high score", async () => {
+    const { events, result } = await simulate({}, { empty: "fast" });
+    assert.equal(events.find(e => e.type === "confidence")?.score, 0);
+    assert.equal(result?.pathTaken, "standard");
+  });
+  await check("model call budget stops further verification and escalation", async () => {
+    const { result, checks } = await simulate({}, { exhaust: true });
+    assert.equal(checks, 0);
+    assert.equal(result?.trace.length, maxTotalModelCalls);
+    assert.equal(result?.needsReview, true);
+    assert.equal(result?.escalations, 0);
+  });
 }
 
 void main();
