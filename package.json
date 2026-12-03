@@ -11,6 +11,7 @@
     "ask": "tsx scripts/ask.ts",
     "probe": "tsx scripts/probe-latency.ts",
     "selftest": "tsx scripts/selftest.ts",
+    "bench:check": "tsx scripts/validate-benchmark.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
