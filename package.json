@@ -16,6 +16,8 @@
     "bench:audit": "tsx scripts/audit-benchmark-results.ts",
     "bench:mock": "tsx scripts/run-benchmark.ts --mock --split all --run-id check",
     "verify": "tsx scripts/verify.ts",
+    "qa": "tsx scripts/qa-e2e.ts",
+    "verify:live": "tsx scripts/verify-live.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
