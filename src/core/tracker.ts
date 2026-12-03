@@ -1,18 +1,18 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { Result } from "./types";
 
-const logPath = "logs/requests.jsonl";
+const logPath = () => process.env.LLM_MOCK === "1" ? "logs/mock-requests.jsonl" : "logs/requests.jsonl";
 
 export async function logResult(result: Result): Promise<void> {
   const line = JSON.stringify(Result.parse(result));
   await mkdir("logs", { recursive: true });
-  await appendFile(logPath, line + "\n", "utf8");
+  await appendFile(logPath(), line + "\n", "utf8");
 }
 
 export async function readLog(): Promise<Result[]> {
   let contents: string;
   try {
-    contents = await readFile(logPath, "utf8");
+    contents = await readFile(logPath(), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;

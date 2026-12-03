@@ -1,3 +1,5 @@
+import { mockPrices } from "./mock";
+
 export type Tier = "small" | "medium" | "large";
 export type Thinking = "default" | "minimal" | "low" | "medium" | "high";
 
@@ -27,14 +29,14 @@ export const pathBudgets = {
   deep: { maxTokens: 2500, maxSteps: 3 },
 } as const;
 
-function required(name: string) {
-  const value = process.env[name]?.trim();
+function required(name: string, fallback?: string) {
+  const value = process.env[name]?.trim() || fallback;
   if (!value) throw new Error(`Missing environment variable ${name}`);
   return value;
 }
 
-function price(name: string) {
-  const value = Number(required(name));
+function price(name: string, fallback?: number) {
+  const value = Number(required(name, fallback?.toString()));
   if (!Number.isFinite(value) || value < 0) {
     throw new Error(`${name} must be a nonnegative price in USD per million tokens`);
   }
@@ -44,16 +46,18 @@ function price(name: string) {
 export function getTierConfig(tier: Tier) {
   const suffix = tier.toUpperCase();
   const name = `MODEL_${suffix}`;
-  const model = required(name);
+  const mock = process.env.LLM_MOCK === "1";
+  const prices = mock ? mockPrices[tier] : undefined;
+  const model = required(name, mock ? "mock:" + tier : undefined);
   const match = /^([^:\s]+):([^\s]+)$/.exec(model);
   if (!match) throw new Error(`${name} must use provider:model-id format`);
   const [, provider, modelId] = match;
-  if (provider !== "openai" && provider !== "google" && provider !== "anthropic") {
+  if (provider !== "openai" && provider !== "google" && provider !== "anthropic" && !(mock && provider === "mock")) {
     throw new Error(`Unknown provider in ${name}. Expected openai, google or anthropic`);
   }
   return {
     model, provider, modelId,
-    priceIn: price(`PRICE_${suffix}_IN`),
-    priceOut: price(`PRICE_${suffix}_OUT`),
+    priceIn: price(`PRICE_${suffix}_IN`, prices?.[0]),
+    priceOut: price(`PRICE_${suffix}_OUT`, prices?.[1]),
   } as const;
 }

@@ -11,9 +11,9 @@ export async function runDeep(query: string, plan: Plan) {
   const capacity = plan.tool ? Math.max(0, plan.maxSteps - 2) : 0;
   const system = capacity ? `${deepPrompt} If arithmetic is needed, write each expression on its own CALC: <expression> line and wait for results. Request at most ${capacity} calculations.` : deepPrompt;
   let thinking: Thinking | undefined;
-  if (capacity) {
+  if (capacity && process.env.LLM_MOCK !== "1") {
     const { modelId, provider } = getTierConfig("large");
-    thinking = thinkingOptions(provider, modelId, "minimal") ? "minimal" : "low";
+    thinking = await thinkingOptions(provider, modelId, "minimal") ? "minimal" : "low";
   }
   const first = await executeCall("large", plan, system, prompt, thinking);
   const steps = first.steps;

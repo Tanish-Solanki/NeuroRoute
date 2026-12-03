@@ -26,12 +26,13 @@ function reserve(key: string): number {
 }
 
 export async function POST(request: Request) {
+  const headers: Record<string,string> = process.env.LLM_MOCK === "1" ? { "X-NeuroRoute-Mock": "1" } : {};
   const body = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!body.success) return Response.json({ message: "Send a query of 1–500 characters and a valid routing mode." }, { status: 400 });
+  if (!body.success) return Response.json({ message: "Send a query of 1–500 characters and a valid routing mode." }, { status: 400, headers });
   const { query, mode, demoEscalation } = body.data;
   const key = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
   const retry = reserve(key);
-  if (retry) return Response.json({ message: "Run limit reached." }, { status: 429, headers: { "Retry-After": String(retry) } });
+  if (retry) return Response.json({ message: "Run limit reached." }, { status: 429, headers: { ...headers, "Retry-After": String(retry) } });
 
   const options = mode === "adaptive" ? { escalate: true, minConfidence: demoEscalation ? 0.99 : undefined } : { forcePath: mode };
   const encoder = new TextEncoder();
@@ -82,5 +83,6 @@ export async function POST(request: Request) {
   return new Response(stream, { headers: {
     "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform",
     Connection: "keep-alive", "X-Accel-Buffering": "no",
+    ...headers,
   } });
 }

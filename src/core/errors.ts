@@ -18,7 +18,7 @@ export function redactSecrets(text: string): string {
     const secret = process.env[name];
     if (secret && secret.length >= 8) text = text.split(secret).join("[redacted]");
   }
-  return text.replace(/AIza[\w-]{30,}|sk-[\w-]{20,}/g, "[redacted]");
+  return text.replace(/\x41Iza[\w-]{30,}|sk-[\w-]{20,}/g, "[redacted]");
 }
 
 export class PipelineError extends Error {

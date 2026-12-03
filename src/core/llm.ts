@@ -1,17 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { anthropic } from "@ai-sdk/anthropic";
-import { google } from "@ai-sdk/google";
-import { getGoogleLanguageModelEntry } from "@ai-sdk/google/internal";
-import { openai } from "@ai-sdk/openai";
-import { generateText } from "ai";
+import { mockReply } from "./mock";
 import { z } from "zod";
 import { getThinking, getTierConfig, type Thinking, type Tier } from "./config";
 import { isRetryableError } from "./errors";
 import { callBudget } from "./call-budget";
 
-const providers = { anthropic, google, openai };
+async function languageModel(provider: string, id: string) {
+  if (provider === "google") return (await import("@ai-sdk/google")).google(id);
+  if (provider === "openai") return (await import("@ai-sdk/openai")).openai(id);
+  return (await import("@ai-sdk/anthropic")).anthropic(id);
+}
 const response = z.object({
   text: z.string(),
   inputTokens: z.number().int().nonnegative(),
@@ -42,8 +42,9 @@ async function readCache(path: string) {
   }
 }
 
-export function thinkingOptions(provider: string, modelId: string, level: string) {
+export async function thinkingOptions(provider: string, modelId: string, level: string) {
   if (provider !== "google" || !(level === "minimal" || level === "low" || level === "medium" || level === "high")) return;
+  const { getGoogleLanguageModelEntry } = await import("@ai-sdk/google/internal");
   const efforts = getGoogleLanguageModelEntry(modelId).capabilities.language.reasoning.efforts;
   if (efforts?.some(effort => effort === level)) return { google: { thinkingConfig: { thinkingLevel: level } } };
 }
@@ -62,8 +63,9 @@ export function normalizeUsage(usage: { inputTokens?: number; outputTokens?: num
 
 export async function callLLM({ tier, system, prompt, maxTokens, temperature, cache, thinking }: Options) {
   const { model, provider, modelId, priceIn, priceOut } = getTierConfig(tier);
-  const enabled = process.env.LLM_CACHE !== "0" && cache !== false;
-  const providerOptions = thinkingOptions(provider, modelId, thinking ?? getThinking(tier));
+  const mock = process.env.LLM_MOCK === "1";
+  const enabled = !mock && process.env.LLM_CACHE !== "0" && cache !== false;
+  const providerOptions = mock ? undefined : await thinkingOptions(provider, modelId, thinking ?? getThinking(tier));
   const key = modelCacheKey(model, { system, prompt, maxTokens, temperature }, providerOptions?.google.thinkingConfig.thinkingLevel ?? "default");
   const path = `cache/${key}.json`;
   if (enabled) {
@@ -76,7 +78,7 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
     }
   }
 
-  const languageModel = providers[provider](modelId);
+  const live = mock ? null : { model: await languageModel(provider, modelId), generate: (await import("ai")).generateText };
   const timeoutMs = Number(process.env.LLM_TIMEOUT_MS ?? 60_000);
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
     throw new Error("LLM_TIMEOUT_MS must be a positive 32-bit integer");
@@ -84,22 +86,20 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
   const start = performance.now();
   for (let attempt = 0; ; attempt++) {
     callBudget.getStore()?.reserve();
-    let result;
+    let reply;
     try {
-      result = await generateText({
-        model: languageModel, system, prompt, maxOutputTokens: maxTokens, temperature,
-        providerOptions, maxRetries: 0,
-        abortSignal: AbortSignal.timeout(timeoutMs),
-      });
+      if (live) {
+        const result = await live.generate({ model: live.model, system, prompt, maxOutputTokens: maxTokens,
+          temperature, providerOptions, maxRetries: 0, abortSignal: AbortSignal.timeout(timeoutMs) });
+        reply = { text: result.text, ...normalizeUsage(result.usage), latencyMs: Math.round(performance.now() - start) };
+      } else reply = mockReply(tier, prompt, system);
     } catch (error) {
       if (attempt >= 2 || !isRetryableError(error)) throw error;
-      await delay(attempt === 0 ? 1000 : 3000);
+      if (!mock) await delay(attempt === 0 ? 1000 : 3000);
       continue;
     }
-    const { inputTokens, outputTokens } = normalizeUsage(result.usage);
-    const entry = {
-      text: result.text, inputTokens, outputTokens, model, cached: false,
-      latencyMs: Math.round(performance.now() - start),
+    const { inputTokens, outputTokens } = reply;
+    const entry = { ...reply, model, cached: false,
       costUsd: (inputTokens * priceIn + outputTokens * priceOut) / 1_000_000,
     };
     callBudget.getStore()?.complete(entry);
