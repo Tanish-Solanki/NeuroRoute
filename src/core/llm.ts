@@ -3,10 +3,11 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { anthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
+import { getGoogleLanguageModelEntry } from "@ai-sdk/google/internal";
 import { openai } from "@ai-sdk/openai";
 import { generateText } from "ai";
 import { z } from "zod";
-import { getTierConfig, type Tier } from "./config";
+import { getThinking, getTierConfig, type Thinking, type Tier } from "./config";
 import { isRetryableError } from "./errors";
 import { callBudget } from "./call-budget";
 
@@ -28,6 +29,7 @@ type Options = {
   maxTokens?: number;
   temperature?: number;
   cache?: boolean;
+  thinking?: Thinking;
 };
 
 async function readCache(path: string) {
@@ -40,12 +42,29 @@ async function readCache(path: string) {
   }
 }
 
-export async function callLLM({ tier, system, prompt, maxTokens, temperature, cache }: Options) {
+export function thinkingOptions(provider: string, modelId: string, level: string) {
+  if (provider !== "google" || !(level === "minimal" || level === "low" || level === "medium" || level === "high")) return;
+  const efforts = getGoogleLanguageModelEntry(modelId).capabilities.language.reasoning.efforts;
+  if (efforts?.some(effort => effort === level)) return { google: { thinkingConfig: { thinkingLevel: level } } };
+}
+
+export function modelCacheKey(model: string, { system, prompt, maxTokens, temperature }: Pick<Options, "system" | "prompt" | "maxTokens" | "temperature">, thinking: string) {
+  return createHash("sha256").update(JSON.stringify({ model, system, prompt, maxTokens, temperature, thinking })).digest("hex");
+}
+
+export function normalizeUsage(usage: { inputTokens?: number; outputTokens?: number;
+  outputTokenDetails?: { textTokens?: number; reasoningTokens?: number } }) {
+  // SDK totals already include reasoning. Sum the disjoint details only when the total is absent.
+  const details = usage.outputTokenDetails;
+  return { inputTokens: usage.inputTokens ?? 0,
+    outputTokens: usage.outputTokens ?? ((details?.textTokens ?? 0) + (details?.reasoningTokens ?? 0)) };
+}
+
+export async function callLLM({ tier, system, prompt, maxTokens, temperature, cache, thinking }: Options) {
   const { model, provider, modelId, priceIn, priceOut } = getTierConfig(tier);
   const enabled = process.env.LLM_CACHE !== "0" && cache !== false;
-  const key = createHash("sha256")
-    .update(JSON.stringify({ model, system, prompt, maxTokens, temperature }))
-    .digest("hex");
+  const providerOptions = thinkingOptions(provider, modelId, thinking ?? getThinking(tier));
+  const key = modelCacheKey(model, { system, prompt, maxTokens, temperature }, providerOptions?.google.thinkingConfig.thinkingLevel ?? "default");
   const path = `cache/${key}.json`;
   if (enabled) {
     const hit = await readCache(path);
@@ -69,7 +88,7 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
     try {
       result = await generateText({
         model: languageModel, system, prompt, maxOutputTokens: maxTokens, temperature,
-        maxRetries: 0,
+        providerOptions, maxRetries: 0,
         abortSignal: AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
@@ -77,8 +96,7 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
       await delay(attempt === 0 ? 1000 : 3000);
       continue;
     }
-    const inputTokens = result.usage.inputTokens ?? 0;
-    const outputTokens = result.usage.outputTokens ?? 0;
+    const { inputTokens, outputTokens } = normalizeUsage(result.usage);
     const entry = {
       text: result.text, inputTokens, outputTokens, model, cached: false,
       latencyMs: Math.round(performance.now() - start),

@@ -1,3 +1,5 @@
+import { getTierConfig, type Thinking } from "../config";
+import { thinkingOptions } from "../llm";
 import { deepPrompt } from "../prompts";
 import { calculate, extractCalcRequests } from "../tools";
 import type { Plan } from "../types";
@@ -8,7 +10,12 @@ export async function runDeep(query: string, plan: Plan) {
   // Reserve the initial model call and the final synthesis before offering the tool.
   const capacity = plan.tool ? Math.max(0, plan.maxSteps - 2) : 0;
   const system = capacity ? `${deepPrompt} If arithmetic is needed, write each expression on its own CALC: <expression> line and wait for results. Request at most ${capacity} calculations.` : deepPrompt;
-  const first = await executeCall("large", plan, system, prompt);
+  let thinking: Thinking | undefined;
+  if (capacity) {
+    const { modelId, provider } = getTierConfig("large");
+    thinking = thinkingOptions(provider, modelId, "minimal") ? "minimal" : "low";
+  }
+  const first = await executeCall("large", plan, system, prompt, thinking);
   const steps = first.steps;
   let answer = first.answer;
   const toolOutputs: string[] = [];

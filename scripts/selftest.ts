@@ -7,7 +7,9 @@ import { runQuery } from "../src/core/orchestrator";
 import type { Plan, StepEvent, StepRecord } from "../src/core/types";
 import { describeError, isRetryableError } from "../src/core/errors";
 import { estimateQuery, parseEstimateJson } from "../src/core/estimator";
-import type { callLLM } from "../src/core/llm";
+import { modelCacheKey, normalizeUsage, thinkingOptions, type callLLM } from "../src/core/llm";
+import { chitchatAccept } from "../src/core/config";
+import { deepPrompt } from "../src/core/prompts";
 import { plan } from "../src/core/planner";
 import { retrieve } from "../src/core/retrieval";
 import { calculate, extractCalcRequests } from "../src/core/tools";
@@ -158,6 +160,7 @@ async function main() {
   await testConfidence();
   await testEscalation();
   await testDashboardStream();
+  await testLiveRunRegressions();
   console.log(`selftest: ${passed}/${total} passed`);
 }
 
@@ -198,6 +201,7 @@ async function testConfidence() {
 
 async function simulate(options: NonNullable<Parameters<typeof runQuery>[1]> = {}, settings: {
   scores?: Partial<Record<PathName, number>>; fail?: PathName; empty?: PathName; deep?: boolean; exhaust?: boolean;
+  mode?: "chitchat" | "no_evidence" | "normal"; abstained?: boolean;
 } = {}) {
   let estimates = 0, checks = 0;
   const step = (path: PathName, name: string): StepRecord => ({ path, name, model: "fake", inputTokens: 3,
@@ -212,14 +216,15 @@ async function simulate(options: NonNullable<Parameters<typeof runQuery>[1]> = {
   for await (const event of runQuery("fixture", options, {
     estimateQuery: async () => {
       estimates++;
-      return { estimate: { difficulty: settings.deep ? 0.9 : 0.1, risk: 0.1, needsTool: false, needsRetrieval: false, reasons: [] },
+      return { estimate: { difficulty: settings.deep ? 0.9 : 0.1, risk: 0.1, needsTool: false, needsRetrieval: settings.mode !== "chitchat", reasons: [] },
         step: step("fast", "estimate") };
     },
     executors: { fast: execute, standard: execute, deep: execute },
-    computeConfidence: async ({ path }) => {
+    computeConfidence: async ({ path, needsRetrieval }) => {
       checks++;
-      return { score: settings.scores?.[path] ?? 0.9, parts: { grounding: 1, retrieval: 1, verifier: 1 },
-        abstained: false, steps: [step(path, "verify")] };
+      const mode = needsRetrieval === false ? "chitchat" : settings.mode === "no_evidence" ? "no_evidence" : "normal";
+      return { score: settings.scores?.[path] ?? 0.9, parts: { mode, grounding: 1, retrieval: 1, verifier: 1 },
+        abstained: settings.abstained ?? false, steps: [step(path, "verify")] };
     },
   })) events.push(event);
   const final = events.at(-1);
@@ -359,6 +364,57 @@ async function testDashboardStream() {
   await check("unknown stream event ignored", () => {
     const [event] = createSseParser().push('data: {"type":"future"}\n\n');
     assert.equal(reduceEvent(start, event), start);
+  });
+}
+
+async function testLiveRunRegressions() {
+  const details = { textTokens: 12, reasoningTokens: 48 };
+  for (const outputTokens of [60, undefined]) {
+    await check("count reasoning once, total " + outputTokens, () => {
+      assert.deepEqual(normalizeUsage({ inputTokens: 9, outputTokens, outputTokenDetails: details }), { inputTokens: 9, outputTokens: 60 });
+    });
+  }
+  const model = "gemini-3-flash-preview";
+  for (const [provider, id, thinking] of [
+    ["google", model, "default"], ["google", model, "unknown"], ["openai", model, "low"],
+    ["anthropic", model, "high"], ["google", "gemini-3-pro-preview", "minimal"], ["google", "gemini-2.0-flash", "low"],
+  ]) await check("omit thinking " + [provider,id,thinking].join(" "), () => assert.equal(thinkingOptions(provider,id,thinking), undefined));
+  await check("supported Google thinking level", () => assert.deepEqual(thinkingOptions("google",model,"minimal"),
+    { google: { thinkingConfig: { thinkingLevel: "minimal" } } }));
+  await check("thinking changes cache key", () => assert.notEqual(modelCacheKey(model,{prompt:"hello"},"low"), modelCacheKey(model,{prompt:"hello"},"high")));
+  await check("deep planner requests calculated total", () => assert.match(deepPrompt, /every arithmetic step, including the final total[^\n]+CALC:/));
+
+  for (const [needsRetrieval, answer, retrieval, mode, score, review] of [
+    [false,"Hello! How can I help?",0,"chitchat",chitchatAccept,false],
+    [false,"(empty response)",0,"normal",0,false],
+    [true,"I don't have that information.",0,"no_evidence",0.75,false],
+    [true,"The limit is $800.",0,"no_evidence",0,true],
+    [true,"The limit is $800.",0.62,"normal",0.3,false],
+  ] as const) await check("confidence " + mode + ": " + answer, async () => {
+    let calls = 0;
+    const result = await computeConfidence({ path: "fast", needsRetrieval, query: "Limit?", answer,
+      retrieved: [{ docId: "limits", title: "Limits", text: "Domestic transfers", score: retrieval }],
+      deps: { call: async () => { calls++; throw new Error("unexpected verifier"); } } });
+    assert.equal(calls,0);
+    assert.equal(result.parts.mode, mode);
+    assert.equal(result.score,score);
+    assert.equal(result.needsReview ?? false,review);
+  });
+  await check("ground figures from the query only", () => assert.equal(groundingScore("2500 plus 53", [], [], "Send $2,500").score, 0.5));
+  for (const minConfidence of [0.7, 0.99]) await check("accept chit-chat at threshold " + minConfidence, async () => {
+    const { result } = await simulate({ minConfidence }, { mode: "chitchat", scores: { fast: 0.39 } });
+    assert.deepEqual(result?.pathsTried, ["fast"]);
+    assert.equal(result?.needsReview, false);
+  });
+  for (const abstained of [true, false]) await check("no evidence with abstention " + abstained, async () => {
+    const { result } = await simulate({ minConfidence: 0.99 }, { mode: "no_evidence", scores: { fast: abstained ? 0.75 : 0.4 }, abstained });
+    assert.deepEqual(result?.pathsTried, ["fast"]);
+    assert.equal(result?.needsReview, !abstained);
+    assert.equal(result?.reviewReason, abstained ? undefined : "No matching knowledge found; a larger model cannot add facts.");
+  });
+  await check("demo threshold escalates normal lookup", async () => {
+    const { result } = await simulate({ minConfidence: 0.99 }, { scores: { fast: 0.9, standard: 1 } });
+    assert.deepEqual(result?.pathsTried, ["fast","standard"]);
   });
 }
 

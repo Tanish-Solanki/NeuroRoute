@@ -1,12 +1,12 @@
-import type { Tier } from "../config";
+import type { Thinking, Tier } from "../config";
 import { callLLM } from "../llm";
 import { fastPrompt } from "../prompts";
 import { retrieve } from "../retrieval";
 import type { ExecResult, Plan } from "../types";
 
-export async function executeCall(tier: Tier, plan: Plan, system: string, prompt: string): Promise<ExecResult> {
+export async function executeCall(tier: Tier, plan: Plan, system: string, prompt: string, thinking?: Thinking): Promise<ExecResult> {
   if (plan.maxSteps < 1) throw new Error("Step budget exhausted");
-  const { text, ...metrics } = await callLLM({ tier, system, prompt, maxTokens: plan.maxTokens });
+  const { text, ...metrics } = await callLLM({ tier, system, prompt, maxTokens: plan.maxTokens, thinking });
   const answer = text.trim();
   return {
     answer: answer || "(empty response)",

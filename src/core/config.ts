@@ -1,4 +1,11 @@
 export type Tier = "small" | "medium" | "large";
+export type Thinking = "default" | "minimal" | "low" | "medium" | "high";
+
+export function getThinking(tier: Tier): Thinking {
+  const value = process.env[`THINKING_${tier.toUpperCase()}`] ?? (tier === "large" ? "low" : "default");
+  if (value === "minimal" || value === "low" || value === "medium" || value === "high") return value;
+  return "default";
+}
 
 export const deepDifficulty = 0.65;
 export const deepRisk = 0.6;
@@ -10,6 +17,8 @@ export const maxEscalations = 2;
 export const maxTotalModelCalls = 8;
 export const groundingAccept = 0.85;
 export const groundingReject = 0.4;
+export const noEvidenceRetrieval = 0.1;
+export const chitchatAccept = 0.9;
 export function getVerifierTier(): Tier { return "medium"; }
 
 export const pathBudgets = {

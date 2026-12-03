@@ -7,7 +7,10 @@ function ConfidenceMeter({ attempt }: { attempt: Attempt }) {
   return <div className="confidence"><strong>{Math.round(c.score * 100)}% confidence</strong>
     <div className="meter" aria-label={`Confidence ${c.score}, threshold ${c.threshold}`}><i style={{ width: c.score * 100 + "%" }} />
       <b style={{ left: c.threshold * 100 + "%" }} /></div>
-    <small>Target {Math.round(c.threshold * 100)}% · Grounding {c.parts.grounding?.toFixed(2)} · Retrieval {c.parts.retrieval?.toFixed(2)} · {c.parts.verifier === null ? "No verifier" : "Verifier " + c.parts.verifier.toFixed(2)}</small>
+    {c.parts?.mode === "chitchat" ? <span className="badge">chit-chat</span> : <>
+      {c.parts?.mode === "no_evidence" && <span className="badge">no matching knowledge</span>}
+      <small>Target {Math.round(c.threshold * 100)}% · Grounding {c.parts?.grounding?.toFixed(2) ?? "—"} · Retrieval {c.parts?.retrieval?.toFixed(2) ?? "—"} · {c.parts?.verifier == null ? "No verifier" : "Verifier " + c.parts.verifier.toFixed(2)}</small>
+    </>}
   </div>;
 }
 

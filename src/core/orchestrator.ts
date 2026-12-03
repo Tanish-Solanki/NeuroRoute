@@ -58,7 +58,8 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
   try {
     if (!query.trim()) throw new Error("Enter a question.");
     let selected: Plan;
-    let needsTool = false;
+    let needsTool = false, needsRetrieval = true;
+    let reviewReason: string | undefined;
     if (opts.forcePath) selected = pathPlan(opts.forcePath, false, "The caller selected this path.");
     else {
       const { estimate } = await attempt("fast", "estimate", () => (deps.estimateQuery ?? estimateQuery)(query),
@@ -66,6 +67,7 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
       for (const step of trace) yield { type: "step", step };
       yield { type: "estimate", estimate };
       needsTool = estimate.needsTool;
+      needsRetrieval = estimate.needsRetrieval;
       selected = plan(estimate);
     }
     yield { type: "plan", plan: selected };
@@ -100,12 +102,19 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
       const verifierOffset = trace.length;
       const assess = calls < maxTotalModelCalls ? deps.computeConfidence ?? computeConfidence : computeConfidence;
       const assessment = await attempt(path, "verify", () => assess({
-        path, query, answer, retrieved: output.retrieved, toolOutputs: output.toolOutputs, allowVerify: calls < maxTotalModelCalls,
+        path, query, answer, needsRetrieval, retrieved: output.retrieved, toolOutputs: output.toolOutputs, allowVerify: calls < maxTotalModelCalls,
       }), value => value.steps);
       for (const step of trace.slice(verifierOffset)) yield { type: "step", step };
       confidence = !answer.trim() || answer.trim() === "(empty response)" ? 0 : assessment.score;
-      const threshold = path === "deep" ? confidenceThresholds.deep : opts.minConfidence ?? confidenceThresholds[path];
+      const mode = assessment.parts.mode ?? "normal";
+      const threshold = mode === "normal" && path !== "deep" ? opts.minConfidence ?? confidenceThresholds[path] : confidenceThresholds[path];
       yield { type: "confidence", path, score: confidence, threshold, parts: assessment.parts, abstained: assessment.abstained };
+      if (mode === "chitchat") break;
+      if (mode === "no_evidence") {
+        needsReview = !assessment.abstained;
+        if (needsReview) reviewReason = "No matching knowledge found; a larger model cannot add facts.";
+        break;
+      }
       if (confidence >= threshold) break;
       if (!next || !canEscalate()) { needsReview = true; break; }
       const reason = `Confidence ${confidence.toFixed(2)} is below ${threshold.toFixed(2)}.`;
@@ -116,7 +125,7 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
     const sum = (key: "costUsd" | "latencyMs" | "inputTokens" | "outputTokens") => trace.reduce((n, step) => n + step[key], 0);
     yield { type: "final", result: {
       query, answer, pathTaken: selected.path, pathsTried, escalationReasons, escalations: escalationReasons.length,
-      confidence, needsReview, trace, costUsd: sum("costUsd"), inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"),
+      confidence, needsReview, reviewReason, trace, costUsd: sum("costUsd"), inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"),
       latencyMs: Math.round(sum("latencyMs")), wallClockMs: Math.round(performance.now() - start),
     } };
   } catch (error) {

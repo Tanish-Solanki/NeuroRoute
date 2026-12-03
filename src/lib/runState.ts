@@ -44,10 +44,11 @@ export function reduceEvent(state: RunState, event: StreamEvent): RunState {
       const path = s.name === "estimate" ? "router" : running?.path ?? s.path;
       const previous = attempts.find(a => a.path === path)?.steps ?? [];
       const t = state.totals;
+      const modelCall = !s.name.startsWith("tool:");
       return { ...state, attempts: update(attempts, path, { steps: [...previous, s], state: path === "router" ? "done" : "running" }),
-        totals: { costUsd: t.costUsd + s.costUsd, modelLatencyMs: t.modelLatencyMs + s.latencyMs,
+        totals: { costUsd: t.costUsd + s.costUsd, modelLatencyMs: t.modelLatencyMs + (modelCall ? s.latencyMs : 0),
           inputTokens: t.inputTokens + s.inputTokens, outputTokens: t.outputTokens + s.outputTokens,
-          calls: t.calls + Number(!s.name.startsWith("tool:")) } };
+          calls: t.calls + Number(modelCall) } };
     }
     case "confidence": return { ...state, attempts: update(attempts, event.path, { confidence: event, state: "done" }) };
     case "escalate": {

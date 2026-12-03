@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { groundingAccept, groundingReject, getVerifierTier } from "./config";
+import { chitchatAccept, noEvidenceRetrieval, groundingAccept, groundingReject, getVerifierTier } from "./config";
 import { describeError } from "./errors";
 import { callLLM } from "./llm";
 import { verifierPrompt } from "./prompts";
-import type { ExecResult, PathName, StepRecord } from "./types";
+import type { ExecResult, PathName, StepEvent, StepRecord } from "./types";
 
 const stopwords = new Set("a an the is are be was were to of or and but at by in on for from as that this its with it you your can do does".split(" "));
 const words = (text: string) => (text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(word => !stopwords.has(word));
@@ -16,7 +16,7 @@ export function extractNumbers(text: string) {
     .map(token => String(Number(token.replace(/[$,%]/g, ""))));
 }
 
-export function groundingScore(answer: string, chunks: Chunk[], toolOutputs: string[] = []) {
+export function groundingScore(answer: string, chunks: Chunk[], toolOutputs: string[] = [], query = "") {
   if (!answer.trim() || answer.trim() === "(empty response)") return { score: 0, abstained: false };
   if (/\b(don['’]t have|do not have|not available|cannot (?:find|answer)|can['’]t (?:find|answer)|no information)\b/i.test(answer)) {
     return { score: 0.2, abstained: true };
@@ -24,7 +24,7 @@ export function groundingScore(answer: string, chunks: Chunk[], toolOutputs: str
   const evidence = chunks.map(chunk => chunk.text ?? "").join("\n");
   const numbers = extractNumbers(answer);
   if (numbers.length) {
-    const found = new Set(extractNumbers([evidence, ...toolOutputs].join("\n")));
+    const found = new Set(extractNumbers([query, evidence, ...toolOutputs].join("\n")));
     return { score: numbers.filter(n => found.has(n)).length / numbers.length, abstained: false };
   }
   const found = new Set(words(evidence));
@@ -56,20 +56,28 @@ export async function verifyAnswer(query: string, answer: string, chunks: Chunk[
   }
 }
 
-export async function computeConfidence({ path, query, answer, retrieved = [], toolOutputs = [], deps, allowVerify = true }: {
-  path: PathName; query: string; answer: string; retrieved?: ExecResult["retrieved"]; toolOutputs?: string[]; deps?: Dependencies; allowVerify?: boolean;
-}) {
-  const { score: g, abstained } = groundingScore(answer, retrieved, toolOutputs);
-  const r = retrievalScore(retrieved);
+export async function computeConfidence({ path, query, answer, retrieved = [], toolOutputs = [], deps, allowVerify = true, needsRetrieval = true }: {
+  path: PathName; query: string; answer: string; retrieved?: ExecResult["retrieved"]; toolOutputs?: string[]; deps?: Dependencies; allowVerify?: boolean; needsRetrieval?: boolean;
+}): Promise<Pick<Extract<StepEvent, { type: "confidence" }>, "score" | "parts" | "abstained"> & { steps: StepRecord[]; needsReview?: boolean }> {
+  const empty = !answer.trim() || answer.trim() === "(empty response)";
   const steps: StepRecord[] = [];
+  if (!needsRetrieval && !empty) {
+    return { score: chitchatAccept, parts: { mode: "chitchat" as const, grounding: null, retrieval: null, verifier: null },
+      abstained: false, needsReview: false, steps };
+  }
+  const { score: g, abstained } = groundingScore(answer, retrieved, toolOutputs, query);
+  const r = retrievalScore(retrieved);
+  if (needsRetrieval && r < noEvidenceRetrieval) {
+    return { score: empty ? 0 : abstained ? 0.75 : Math.min(0.7 * g + 0.3 * r, 0.4),
+      parts: { mode: "no_evidence" as const, grounding: g, retrieval: r, verifier: null }, abstained, needsReview: !abstained, steps };
+  }
   let v: number | null = null;
-  if (allowVerify && (path === "deep" || (!abstained && g >= groundingReject && g < groundingAccept))) {
+  if (allowVerify && (needsRetrieval || !empty) && (path === "deep" || (!abstained && g >= groundingReject && g < groundingAccept))) {
     const evidence = [...retrieved, ...toolOutputs.map(text => ({ text }))];
     const { result, step } = await verifyAnswer(query, answer, evidence, deps, path);
     v = result?.score ?? null;
     steps.push(step);
   }
   const weighted = v === null ? 0.7 * g + 0.3 * r : 0.5 * g + 0.2 * r + 0.3 * v;
-  const empty = !answer.trim() || answer.trim() === "(empty response)";
-  return { score: empty ? 0 : Math.min(1, Math.max(0, weighted)), parts: { grounding: g, retrieval: r, verifier: v }, abstained, steps };
+  return { score: empty ? 0 : Math.min(1, Math.max(0, weighted)), parts: { mode: "normal" as const, grounding: g, retrieval: r, verifier: v }, abstained, steps };
 }
