@@ -9,6 +9,7 @@
     "lint": "eslint",
     "smoke": "tsx scripts/smoke-models.ts",
     "ask": "tsx scripts/ask.ts",
+    "selftest": "tsx scripts/selftest.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
