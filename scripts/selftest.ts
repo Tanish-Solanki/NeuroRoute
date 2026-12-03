@@ -255,6 +255,7 @@ async function testEscalation() {
     assert.equal(result?.escalations, 2);
     assert.equal(result?.needsReview, true);
     assert.equal(result?.confidence, 0);
+    assert.match(result.reviewReason ?? "", /below.*threshold/);
   });
   await check("deep has no next path", async () => {
     const { result } = await simulate({}, { deep: true, scores: { deep: 0.1 } });
@@ -440,6 +441,24 @@ async function testBenchmark() {
     await check("deterministic offline reply", async () => assert.deepEqual(await callLLM(options), first));
     await check("mock pricing", () => assert.equal(first.costUsd, (0.25 * first.inputTokens + 1.5 * first.outputTokens) / 1e6));
     await check("mock bypasses disk cache", () => assert.equal(countCache(), cacheBefore));
+    await check("mock fee synthesis uses the completed calculation", async () => {
+      for await (const event of runQuery("If I transfer 2500 dollars internationally, how much is the fee and what is the total I pay?")) {
+        if (event.type === "error") throw Error(event.message);
+        if (event.type === "final") {
+          assert.match(event.result.answer, /\b53\b/);
+          assert.match(event.result.answer, /\b2553\b/);
+          return;
+        }
+      }
+      assert.fail("missing final result");
+    });
+    await check("mock deposit answer addresses the policy", async () => {
+      const events = [];
+      for await (const event of runQuery("What is the minimum opening deposit?")) events.push(event);
+      const result = events.find(e => e.type === "final")?.result;
+      assert.equal(result?.pathTaken, "fast");
+      assert.match(result.answer, /without putting any money/);
+    });
     await check("mock abstention marker", async () => assert.equal(scoreAnswer((await callLLM({ ...options, prompt: options.prompt + " [mock:abstain]" })).text, ["limit"]).abstained, true));
     await check("tier failure injection", async () => {
       process.env.MOCK_FAIL_TIERS = "small";
