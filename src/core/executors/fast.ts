@@ -22,7 +22,7 @@ export function withContext(query: string, k: number) {
   const context = chunks.map(chunk => chunk.title + "\n" + chunk.text).join("\n\n");
   return {
     prompt: `PayNest policy excerpts:\n${context}\n\nCustomer question:\n${query}`,
-    retrieved: chunks.map(({ docId, title, score }) => ({ docId, title, score })),
+    retrieved: chunks,
   };
 }
 

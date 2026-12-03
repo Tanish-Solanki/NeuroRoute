@@ -5,6 +5,12 @@ export const deepRisk = 0.6;
 export const standardDifficulty = 0.3;
 export const standardRisk = 0.3;
 export const simpleMaxWords = 9;
+export const confidenceThresholds = { fast: 0.7, standard: 0.7, deep: 0.6 } as const;
+export const maxEscalations = 2;
+export const maxTotalModelCalls = 8;
+export const groundingAccept = 0.85;
+export const groundingReject = 0.4;
+export function getVerifierTier(): Tier { return "medium"; }
 
 export const pathBudgets = {
   fast: { maxTokens: 400, maxSteps: 1 },

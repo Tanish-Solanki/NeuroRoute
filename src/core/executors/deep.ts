@@ -11,6 +11,7 @@ export async function runDeep(query: string, plan: Plan) {
   const first = await executeCall("large", plan, system, prompt);
   const steps = first.steps;
   let answer = first.answer;
+  const toolOutputs: string[] = [];
   const requests = capacity ? extractCalcRequests(answer) : [];
   if (requests.length) {
     const notes: string[] = [];
@@ -19,6 +20,7 @@ export async function runDeep(query: string, plan: Plan) {
       let note: string;
       try {
         note = `${expression} = ${calculate(expression)}`;
+        toolOutputs.push(note);
       } catch (error) {
         note = `${expression}: ${error instanceof Error ? error.message : "Calculation failed"}`;
       }
@@ -33,5 +35,5 @@ export async function runDeep(query: string, plan: Plan) {
     answer = final.answer;
   }
   const finalLine = answer.split(/\r?\n/).at(-1)?.match(/^\s*FINAL:\s*(.+)$/);
-  return { answer: finalLine?.[1].trim() || answer, steps, retrieved };
+  return { answer: finalLine?.[1].trim() || answer, steps, retrieved, toolOutputs };
 }

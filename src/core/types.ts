@@ -45,6 +45,9 @@ export const Result = z.object({
   query: z.string(),
   answer: z.string(),
   pathTaken: PathName,
+  pathsTried: z.array(PathName).optional(),
+  needsReview: z.boolean().optional(),
+  escalationReasons: z.array(z.string()).optional(),
   escalations: count.max(2),
   confidence: probability.nullable(),
   latencyMs: z.number().nonnegative(),
@@ -60,7 +63,8 @@ export const StepEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("estimate"), estimate: Estimate }),
   z.object({ type: z.literal("plan"), plan: Plan }),
   z.object({ type: z.literal("step"), step: StepRecord }),
-  z.object({ type: z.literal("confidence"), confidence: probability }),
+  z.object({ type: z.literal("confidence"), path: PathName, score: probability, threshold: probability,
+    parts: z.object({ grounding: probability.nullable(), retrieval: probability.nullable(), verifier: probability.nullable() }), abstained: z.boolean() }),
   z.object({ type: z.literal("escalate"), from: PathName, to: PathName, reason: z.string() }),
   z.object({ type: z.literal("final"), result: Result }),
   z.object({ type: z.literal("error"), message: z.string(), details: z.string().optional() }),
@@ -70,5 +74,6 @@ export type StepEvent = z.infer<typeof StepEvent>;
 export type ExecResult = {
   answer: string;
   steps: StepRecord[];
-  retrieved?: { docId: string; title: string; score: number }[];
+  toolOutputs?: string[];
+  retrieved?: { docId: string; title: string; score: number; text?: string }[];
 };
