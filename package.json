@@ -13,6 +13,7 @@
     "selftest": "tsx scripts/selftest.ts",
     "bench:check": "tsx scripts/validate-benchmark.ts",
     "bench": "tsx scripts/run-benchmark.ts",
+    "bench:audit": "tsx scripts/audit-benchmark-results.ts",
     "bench:mock": "tsx scripts/run-benchmark.ts --mock --split all --run-id check",
     "verify": "tsx scripts/verify.ts",
     "typecheck": "tsc --noEmit"

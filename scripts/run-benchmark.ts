@@ -26,7 +26,7 @@ async function main() {
     options: {
       split: { type: "string", default: "test" }, systems: { type: "string", default: "small,medium,large,neuroroute" },
       limit: { type: "string" }, ids: { type: "string" }, "delay-ms": { type: "string" }, "run-id": { type: "string" },
-      resume: { type: "boolean" }, yes: { type: "boolean" }, mock: { type: "boolean" }, publish: { type: "boolean" },
+      "retry-errors": { type: "boolean" }, resume: { type: "boolean" }, yes: { type: "boolean" }, mock: { type: "boolean" }, publish: { type: "boolean" },
     }
   });
   if (values.mock) process.env.LLM_MOCK = "1";
@@ -37,7 +37,8 @@ async function main() {
   const systems = [...new Set(values.systems.split(",").map(s => System.parse(s)))];
   const limit = z.coerce.number().int().positive().optional().parse(values.limit);
   const pause = z.coerce.number().int().nonnegative().parse(values["delay-ms"] ?? (mock ? 0 : 1500));
-  if (values.resume && !values["run-id"]) throw new Error("Resume requires --run-id.");
+  const resume = values.resume || values["retry-errors"];
+  if (resume && !values["run-id"]) throw new Error("Resume requires --run-id.");
   const runId = values["run-id"] ?? new Date().toISOString().replace(/[:.]/g, "-");
   if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(runId) || /^(latest$|mock-|con$|prn$|aux$|nul$|(?:com|lpt)\d$)/i.test(runId)) throw new Error("Invalid or reserved run id.");
   const all = readFileSync("data/benchmark.jsonl", "utf8").trim().split(/\r?\n/).map(l => Query.parse(JSON.parse(l)));
@@ -69,11 +70,11 @@ async function main() {
   const folder = join("results", (mock ? "mock-" : "") + runId);
   const file = join(folder, "results.jsonl"), manifest = join(folder, "meta.json");
   mkdirSync("results", { recursive: true });
-  const repeatCheck = mock && runId === "check" && !values.resume;
-  if (!repeatCheck && !values.resume) mkdirSync(folder);
+  const repeatCheck = mock && runId === "check" && !resume;
+  if (!repeatCheck && !resume) mkdirSync(folder);
   else if (repeatCheck) mkdirSync(folder, { recursive: true });
   const records: BenchRecord[] = [];
-  if (values.resume) {
+  if (resume) {
     const previous = RunMeta.parse(JSON.parse(readFileSync(manifest, "utf8")));
     const settings = (m: RunMeta) => JSON.stringify([m.mock, m.systems, m.split, m.queryIds, m.models, m.thresholds, m.estimator, m.gitHash]);
     if (settings(previous) !== settings(meta)) throw new Error("Resume settings or revision differ from the original run.");
@@ -95,11 +96,15 @@ async function main() {
   const byId = new Map(queries.map(q => [q.id, q]));
   const done = new Set(records.map(r => r.system + "/" + r.id));
   if (done.size !== records.length || records.some(r => r.runId !== runId || !byId.has(r.id) || !systems.includes(r.system))) throw new Error("Invalid existing record pairs.");
-  const pending = pendingPairs(meta.queryIds, systems, done);
+  const retries = new Set(records.filter(r => values["retry-errors"] && r.error !== null).map(r => r.system + "/" + r.id));
+  const pending = pendingPairs(meta.queryIds, systems, done, retries)
+    .filter(p => !values["retry-errors"] || values.resume || retries.has(p.system + "/" + p.id));
+  if (values["retry-errors"]) console.log(`Retrying ${retries.size} errored pairs.`);
   const stop = new AbortController();
   const interrupt = () => stop.abort();
   process.on("SIGINT", interrupt);
   let streak = 0;
+  let processed = 0;
   const total = queries.length * systems.length;
   try {
     for (const [index, { id, system }] of pending.entries()) {
@@ -131,10 +136,19 @@ async function main() {
           confidence: result.confidence, needsReview: result.needsReview ?? false, reviewReason: result.reviewReason ?? null, wallClockMs: result.wallClockMs
         });
         streak = 0;
-      } catch (err) { row.error = describeError(err); row.wallClockMs = Math.round(performance.now() - start); streak++; }
+      } catch (err) { row.error = describeError(err).replace(/\s+/g, " ").trim().slice(0, 300); row.wallClockMs = Math.round(performance.now() - start); streak++; }
+      const replacing = retries.has(system + "/" + id);
+      if (replacing) row.retried = true;
       const clean = BenchRecord.parse(JSON.parse(safeJson(row)));
-      appendFileSync(file, JSON.stringify(clean) + "\n");
-      records.push(clean);
+      if (replacing) {
+        const previous = records.findIndex(r => r.system === system && r.id === id);
+        records[previous] = clean;
+        writeAtomic(file, records.map(r => JSON.stringify(r)).join("\n") + "\n");
+      } else {
+        appendFileSync(file, JSON.stringify(clean) + "\n");
+        records.push(clean);
+      }
+      processed++;
       console.log(`[${records.length}/${total}] ${id} ${system} ${row.error ? "error" : row.correct ? "correct" : "wrong"} $${row.costUsd.toFixed(6)} ${(row.modelLatencyMs / 1000).toFixed(1)}s`);
       if (stop.signal.aborted || streak >= 5) break;
     }
@@ -143,8 +157,8 @@ async function main() {
   writeAtomic(join(folder, "summary.json"), safeJson(summary, true));
   writeAtomic(join(folder, "summary.md"), redactSecrets(markdown(summary)));
   console.log(folder, summary.headline);
-  if (records.length < total) {
-    console.log(`Resume: npm run bench -- ${mock ? "--mock" : "--yes"} --split ${split} --ids ${meta.queryIds.join(",")} --systems ${systems.join(",")} --delay-ms ${pause} --run-id ${runId} --resume${values.publish ? " --publish" : ""}`);
+  if (records.length < total || processed < pending.length) {
+    console.log(`Resume: npm run bench -- ${mock ? "--mock" : "--yes"} --split ${split} --ids ${meta.queryIds.join(",")} --systems ${systems.join(",")} --delay-ms ${pause} --run-id ${runId} --resume${values["retry-errors"] ? " --retry-errors" : ""}${values.publish ? " --publish" : ""}`);
     process.exitCode = 1;
   } else if (values.publish) {
     if (records.filter(r => r.error !== null).length > 0.1 * records.length) throw new Error("Publication refused: more than 10% of records have errors.");

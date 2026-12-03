@@ -51,16 +51,18 @@ export function summarize(rows: BenchRecord[], meta: RunMeta): Summary {
   const c = comparisons[0];
   let headline = `${rows.length} system-query records across ${systems.length} selected systems`;
   if (c && c.costSavingsPct !== null) headline = `NeuroRoute cost ${Math.abs(c.costSavingsPct).toFixed(1)}% ${c.costSavingsPct < 0 ? "more" : "less"} than ${names[c.baseline]} with accuracy ${c.accuracyDeltaPoints >= 0 ? "+" : ""}${c.accuracyDeltaPoints.toFixed(1)} points (n=${c.n})`;
+  if (c?.costSavingsPct === 0) headline = `NeuroRoute and ${names[c.baseline]} cost the same with an accuracy difference of ${c.accuracyDeltaPoints.toFixed(1)} points (n=${c.n})`;
   return {
-    version: 1, meta, systems, comparisons, headline,
-    caveats: ["n is small, so accuracy intervals are wide", "costs are calculated at list prices; actual spend was on the free tier",
-      "latency comes from the free tier and varies", ...(meta.mock ? ["includes mock data"] : [])],
+    version: 1, meta: { ...meta, retriedRecords: rows.filter(r => r.retried).length }, systems, comparisons, headline,
+    caveats: [...(systems.some(s => s.overall.n < 30) ? ["n is small, so accuracy intervals are wide"] : []),
+      ...(meta.mock ? ["Model answers, latency and costs are simulated. No provider calls were made."] :
+        ["costs are calculated at list prices; actual spend was on the free tier", "latency comes from the free tier and varies"])],
     failures: adaptive.filter(r => !correct(r)).map(({ id, gold, answer, pathsTried }) => ({ id, gold, answer, pathsTried }))
   };
 }
 
-export function pendingPairs(ids: string[], systems: System[], done: ReadonlySet<string>) {
-  return ids.flatMap(id => systems.filter(system => !done.has(system + "/" + id)).map(system => ({ id, system })));
+export function pendingPairs(ids: string[], systems: System[], done: ReadonlySet<string>, retry: ReadonlySet<string> = new Set()) {
+  return ids.flatMap(id => systems.filter(system => !done.has(system + "/" + id) || retry.has(system + "/" + id)).map(system => ({ id, system })));
 }
 
 export function markdown(s: Summary) {

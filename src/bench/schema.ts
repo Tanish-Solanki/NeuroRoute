@@ -16,7 +16,7 @@ export const Query = z.object({
 });
 export type Query = z.infer<typeof Query>;
 export const BenchRecord = Query.omit({ must_include: true }).extend({
-  runId: z.string(), system: System, answer: z.string(), correct: z.boolean(), coverage: fraction, abstained: z.boolean(),
+  retried: z.boolean().optional(), runId: z.string(), system: System, answer: z.string(), correct: z.boolean(), coverage: fraction, abstained: z.boolean(),
   costUsd: positive, inputTokens: count, outputTokens: count, modelLatencyMs: positive, wallClockMs: positive,
   modelCalls: count, cachedCalls: count, pathTaken: path.nullable(), pathsTried: z.array(path), escalations: count,
   confidence: fraction.nullable(), needsReview: z.boolean(), reviewReason: z.string().nullable(),
@@ -25,7 +25,7 @@ export const BenchRecord = Query.omit({ must_include: true }).extend({
 export type BenchRecord = z.infer<typeof BenchRecord>;
 const model = z.object({ model: z.string(), priceIn: positive, priceOut: positive, thinking: z.string() });
 export const RunMeta = z.object({
-  version: z.literal(1), runId: z.string(), createdAt: z.string(), mock: z.boolean(),
+  retriedRecords: count.optional(), version: z.literal(1), runId: z.string(), createdAt: z.string(), mock: z.boolean(),
   split: z.enum(["dev", "test", "all"]), gitHash: z.string(), dirty: z.union([z.boolean(), z.literal("unknown")]),
   models: z.object({ small: model, medium: model, large: model }), thresholds: z.object({
     confidenceThresholds: z.object({ fast: fraction, standard: fraction, deep: fraction }), noEvidenceRetrieval: fraction, maxEscalations: count
