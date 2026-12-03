@@ -4,6 +4,7 @@ export const deepDifficulty = 0.65;
 export const deepRisk = 0.6;
 export const standardDifficulty = 0.3;
 export const standardRisk = 0.3;
+export const simpleMaxWords = 9;
 
 export const pathBudgets = {
   fast: { maxTokens: 400, maxSteps: 1 },

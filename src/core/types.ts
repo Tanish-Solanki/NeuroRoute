@@ -8,6 +8,7 @@ export type PathName = z.infer<typeof PathName>;
 
 export const Estimate = z.object({
   source: z.enum(["llm", "rules"]).optional(),
+  decision: z.enum(["rules_confident", "llm", "rules_fallback", "rules_only"]).optional(),
   difficulty: probability,
   risk: probability,
   needsRetrieval: z.boolean(),
@@ -62,7 +63,7 @@ export const StepEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("confidence"), confidence: probability }),
   z.object({ type: z.literal("escalate"), from: PathName, to: PathName, reason: z.string() }),
   z.object({ type: z.literal("final"), result: Result }),
-  z.object({ type: z.literal("error"), message: z.string() }),
+  z.object({ type: z.literal("error"), message: z.string(), details: z.string().optional() }),
 ]);
 export type StepEvent = z.infer<typeof StepEvent>;
 

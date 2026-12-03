@@ -25,6 +25,7 @@ TF-IDF keyword search over data/kb with no embeddings.
 - Do not add dependencies or change src/core/types.ts unless the task says so.
 
 ## Git rules
+- Each Commit block has at most 8 commits (fewer is better). Group related files into one commit with a plain message.
 - You may run read-only git commands (git status, git diff, git log).
 - Do not run git add, git commit or git push. The sandbox cannot write
   to .git. I run the commits myself.

@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { simpleMaxWords } from "./config";
 import { callLLM } from "./llm";
 import { estimatorPrompt } from "./prompts";
 import { Estimate, type StepRecord } from "./types";
@@ -36,7 +38,34 @@ export function estimateRules(query: string): Estimate {
   return { source: "rules", difficulty: Math.min(1, difficulty), risk, needsTool, needsRetrieval, reasons };
 }
 
-const scores = Estimate.omit({ source: true });
+export function classifyByRules(query: string): { estimate: Estimate; confident: boolean } {
+  const estimate = estimateRules(query);
+  const text = query.trim().toLowerCase();
+  const math = /\b(calculate|total|how much|percent(?:age)?|fees?|costs?|interest|pay)\b|%/.test(text);
+  const digits = /\d/.test(text);
+  const needsTool = math && digits;
+  if (estimate.difficulty === 0) {
+    return { estimate: { ...estimate, difficulty: 0.05 }, confident: true };
+  }
+  if (estimate.risk >= 0.8) {
+    return { estimate: { ...estimate, difficulty: 0.6, needsTool }, confident: true };
+  }
+  if (needsTool) {
+    return { estimate: { ...estimate, difficulty: 0.7, risk: 0.3, needsTool, needsRetrieval: true,
+      reasons: ["An amount and a math term indicate arithmetic."] }, confident: true };
+  }
+  const question = /^(who|what|where|when|why|how|which|can|is|are|do|does)\b/.test(text) || text.endsWith("?");
+  const exclusions = /\b(cards?|freeze|passwords?|pins?|login|limit increase|account closure|and|also|or|compare|difference|versus|vs|but)\b/;
+  if (question && text.split(/\s+/).length <= simpleMaxWords && (text.match(/\?/g) ?? []).length <= 1
+    && !digits && !math && !exclusions.test(text)) {
+    return { estimate: { ...estimate, difficulty: 0.2, risk: 0.1, needsRetrieval: true, needsTool: false,
+      reasons: ["Short single-fact lookup."] }, confident: true };
+  }
+  return { estimate, confident: false };
+}
+
+const scores = Estimate.omit({ source: true, decision: true });
+const compactScores = scores.pick({ difficulty: true, risk: true }).extend({ tool: z.boolean() }).strict();
 
 export function parseEstimateJson(text: string): Estimate | null {
   // Ignore prose and fence markers outside the first object. Braces inside strings are data.
@@ -51,7 +80,14 @@ export function parseEstimateJson(text: string): Estimate | null {
     if (c === "{") depth++;
     if (c === "}" && --depth === 0) {
       try {
-        const estimate = scores.parse(JSON.parse(text.slice(start, i + 1)));
+        const object = JSON.parse(text.slice(start, i + 1));
+        const compact = compactScores.safeParse(object);
+        if (compact.success) {
+          const { difficulty, risk, tool } = compact.data;
+          return { difficulty, risk, needsRetrieval: true, needsTool: tool,
+            reasons: [`LLM scored difficulty ${difficulty} and risk ${risk}.`] };
+        }
+        const estimate = scores.parse(object);
         if (!estimate.reasons.length) return null;
         return { ...estimate, reasons: estimate.reasons.slice(0, 3) };
       } catch {
@@ -67,18 +103,23 @@ type Assessment = { estimate: Estimate; step: StepRecord | null };
 
 export async function estimateLLM(query: string, deps: Dependencies = {}) {
   const { text, ...metrics } = await (deps.call ?? callLLM)({
-    tier: "small", temperature: 0, maxTokens: 600, system: estimatorPrompt, prompt: query,
+    tier: "small", temperature: 0, maxTokens: 300, system: estimatorPrompt, prompt: query,
   });
   const parsed = parseEstimateJson(text);
   if (!parsed) throw new Error("Invalid estimator response");
-  const estimate: Estimate = { ...parsed, source: "llm" };
+  const estimate: Estimate = { ...parsed, source: "llm", decision: "llm" };
   const step: StepRecord = { name: "estimate", path: "fast", ...metrics };
   return { estimate, step };
 }
 
 export async function estimateQuery(query: string, deps?: Dependencies): Promise<Assessment> {
-  const rules = estimateRules(query);
-  if (process.env.ESTIMATOR === "rules") return { estimate: rules, step: null };
+  const mode = process.env.ESTIMATOR ?? "hybrid";
+  if (mode === "rules") return { estimate: { ...estimateRules(query), decision: "rules_only" }, step: null };
+  if (mode !== "llm" && mode !== "hybrid") throw new Error("ESTIMATOR must be hybrid, llm or rules");
+  const { estimate: rules, confident } = mode === "hybrid"
+    ? classifyByRules(query)
+    : { estimate: estimateRules(query), confident: false };
+  if (confident) return { estimate: { ...rules, decision: "rules_confident" }, step: null };
   try {
     const { estimate, step } = await estimateLLM(query, deps);
     estimate.risk = Math.max(estimate.risk, rules.risk);
@@ -89,6 +130,6 @@ export async function estimateQuery(query: string, deps?: Dependencies): Promise
     return { estimate, step };
   } catch {
     rules.reasons.push("Estimator unavailable or invalid; used rule fallback.");
-    return { estimate: rules, step: null };
+    return { estimate: { ...rules, decision: "rules_fallback" }, step: null };
   }
 }
