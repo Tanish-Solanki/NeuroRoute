@@ -1,5 +1,6 @@
 "use client";
 
+import type { MediaInput } from "@/core/media";
 import { useEffect, useRef, useState } from "react";
 import { initialState, reduceEvent, startRun, type Mode } from "@/lib/runState";
 import { createSseParser } from "@/lib/sse";
@@ -15,7 +16,7 @@ export function useRun() {
     return () => clearInterval(timer);
   }, [state.status]);
 
-  async function run(query: string, mode: Mode, demoEscalation: boolean) {
+  async function run(query: string, mode: Mode, demoEscalation: boolean, media?: MediaInput) {
     if (current.current || !query.trim()) return;
     const controller = new AbortController();
     current.current = controller;
@@ -23,7 +24,7 @@ export function useRun() {
     setState(startRun(query.trim(), mode, start));
     try {
       const response = await fetch("/api/route", { method: "POST", signal: controller.signal,
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, mode, demoEscalation }) });
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query, mode, demoEscalation, media }) });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         const retry = response.headers.get("Retry-After");

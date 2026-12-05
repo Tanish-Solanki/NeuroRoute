@@ -35,7 +35,7 @@ export function AnswerCard({ state }: { state: RunState }) {
   const noEvidence = state.attempts.find(a => a.confidence?.parts?.mode === "no_evidence")?.confidence;
   const reason = state.final?.reviewReason ?? (noEvidence?.abstained ? "The answer acknowledges that the information is unavailable." : "The retrieved passages do not support this answer.");
   return <section className="panel full"><div className="panel-title"><h2>Final answer</h2>{state.final && <span className="badge done">{state.final.pathTaken} path</span>}</div>
-    {(state.final?.reviewReason || noEvidence) && <p className="route-reason" role="status"><strong>No matching knowledge found</strong><br />{reason}</p>}
+    {(state.final?.reviewReason || noEvidence) && <p className="route-reason" role="status"><strong>{noEvidence ? "No matching knowledge found" : "Review recommended"}</strong><br />{reason}</p>}
     {state.error ? <div className="error-box"><strong>{state.error}</strong>{state.details && <details><summary>Error details</summary><pre>{state.details}</pre></details>}</div> :
       <p className={answer && answer !== "(empty response)" ? "answer" : "subtle"}>{answer && answer !== "(empty response)" ? answer : state.stopped ? "Run stopped." : state.final ? "The model returned an empty answer." : "Waiting for a completed run."}</p>}</section>;
 }

@@ -11,9 +11,9 @@ export function Dashboard() {
   const status = state.stopped ? "Stopped" : state.status === "running" && last ? "Escalated to " + last.to :
     { idle: "Ready", running: "Running", done: "Done", error: "Error" }[state.status];
   return <main className="shell"><header><div className="identity"><span className="mark" aria-hidden>⌁</span><h1>NeuroRoute</h1></div>
-    <p>Adaptive routing for every request.</p><div className="header-meta"><span className={`badge ${state.status}`} role="status" aria-live="polite"><i />{status}</span>
+    <p>Ask a banking question and follow the decisions behind the answer.</p><div className="header-meta"><span className={`badge ${state.status}`} role="status" aria-live="polite"><i />{status}</span>
       <small>Costs are calculated at list prices.</small></div></header>
     <div className="dashboard"><QueryPanel running={state.status === "running"} run={run} stop={stop} />
-      <PipelineView state={state} /><WhyThisRoute state={state} /><MetricsCards state={state} />
-      <AnswerCard state={state} /><TracePanel state={state} /></div></main>;
+      <PipelineView state={state} /><AnswerCard state={state} /><WhyThisRoute state={state} /><MetricsCards state={state} />
+      <TracePanel state={state} /></div></main>;
 }

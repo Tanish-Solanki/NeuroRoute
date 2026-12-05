@@ -41,7 +41,7 @@ export function reduceEvent(state: RunState, event: StreamEvent): RunState {
     case "step": {
       const s = event.step;
       const running = attempts.find(a => a.path !== "router" && a.state === "running");
-      const path = s.name === "estimate" ? "router" : running?.path ?? s.path;
+      const path = ["estimate", "receipt vision", "audio extraction"].includes(s.name) ? "router" : running?.path ?? s.path;
       const previous = attempts.find(a => a.path === path)?.steps ?? [];
       const t = state.totals;
       const modelCall = !s.name.startsWith("tool:");

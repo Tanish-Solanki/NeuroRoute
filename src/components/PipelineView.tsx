@@ -32,6 +32,17 @@ export function PipelineView({ state }: { state: RunState }) {
         {attempt && <ConfidenceMeter attempt={attempt} />}
       </div>;
     })}</div>
+    {state.plan && <div className="route-details">
+      <dl><div><dt>Policy search</dt><dd>{state.plan.retrieval ? "Enabled" : "Skipped"}</dd></div>
+        <div><dt>Initial budget</dt><dd>{state.plan.maxTokens} output tokens per call · {state.plan.maxSteps} execution steps</dd></div></dl>
+      {state.final && <><h3>Executed pathway</h3><ol className="path-sequence">
+        {state.final.trace.flatMap((step,i) => [
+          ...(step.note?.includes("Policy search:") ? [<li key={i+"-search"}>Policy search</li>] : []),
+          <li key={i}>{step.name === "answer" ? step.path + " model" : step.name.replace("tool:","")}</li>
+        ])}
+      </ol><p>{state.final.reviewReason ?? (state.mode !== "adaptive" ? "Stopped after the selected path finished." :
+        state.attempts.some(a => a.confidence?.parts.mode === "no_evidence") ? "Stopped because further reasoning cannot supply missing evidence." : "Stopped after the confidence check accepted the answer.")}</p></>}
+    </div>}
     {state.escalations.map(e => <div className="connector" key={e.from}><strong>{e.from} → {e.to}</strong> {e.reason}</div>)}
   </section>;
 }

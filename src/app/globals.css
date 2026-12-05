@@ -125,3 +125,20 @@ th { color: var(--muted); background: var(--wash); white-space: nowrap; font-siz
 .benchmark details { padding: 8px 0; border-top: 1px solid var(--line); }
 .benchmark input { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; max-width: 100%; }
 .outcomes { margin: 5px 0; }
+
+.attachment { margin: 16px 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 9px; min-width: 0; }
+.attachment legend, .route-details h3 { font-weight: 600; }
+.attachment legend small { margin-left: 6px; font-weight: 400; }
+.attachment .examples { margin: 0 0 8px; }
+.attachment p { overflow-wrap: anywhere; }
+.attachment p button { text-decoration: underline; margin-left: 6px; }
+.file-picker { position: relative; overflow: hidden; padding: 3px 8px; border: 1px solid var(--line); border-radius: 7px; color: var(--ink); }
+.file-picker input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.file-picker:focus-within { outline: 3px solid var(--accent); }
+.route-details { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
+.route-details dl, .path-sequence { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.route-details dt { color: var(--muted); font-size: 13px; }
+.route-details dd { font-size: 14px; }
+.route-details h3 { margin-top: 12px; }
+.path-sequence { list-style-position: inside; list-style-type: decimal; gap: 6px; padding: 0; margin-top: 8px; }
+.path-sequence li { background: var(--wash); border-radius: 6px; padding: 4px 9px; }
