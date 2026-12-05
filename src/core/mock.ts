@@ -46,3 +46,11 @@ export function mockReply(tier: Tier, prompt: string, system = "") {
     latencyMs: min + hash % (max - min + 1)
   };
 }
+
+export function sampleMediaReply(data: string) {
+  const hash = createHash("sha256").update(Buffer.from(data, "base64")).digest("hex");
+  if (hash !== "0755758165a753936b24268c84075ff6baaa3ecb2b56ad86b2532511cd05f6ef") {
+    throw new Error("Offline mode supports the sample receipt. Other attachments require a compatible provider.");
+  }
+  return JSON.stringify({ amountUsd: 2500, kind: "international" });
+}

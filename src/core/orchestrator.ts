@@ -1,3 +1,4 @@
+import { readTransfer, type MediaInput } from "./media";
 import { callBudget } from "./call-budget";
 import { computeConfidence } from "./confidence";
 import { confidenceThresholds, maxEscalations, maxTotalModelCalls } from "./config";
@@ -11,6 +12,7 @@ import { logResult } from "./tracker";
 import type { ExecResult, PathName, Plan, Result, StepEvent, StepRecord } from "./types";
 
 type Options = {
+  media?: MediaInput;
   forcePath?: PathName; escalate?: boolean; minConfidence?: number; withConfidence?: boolean;
   onAttempt?: (path: PathName, answer: string) => void;
 };
@@ -23,6 +25,7 @@ const executors = { fast: runFast, standard: runStandard, deep: runDeep };
 const nextPath = { fast: "standard", standard: "deep", deep: null } as const;
 
 export async function* runQuery(query: string, opts: Options = {}, deps: Dependencies = {}): AsyncGenerator<StepEvent> {
+  const originalQuery = query;
   const start = performance.now();
   const trace: StepRecord[] = [];
   const pathsTried: PathName[] = [];
@@ -57,14 +60,25 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
 
   try {
     if (!query.trim()) throw new Error("Enter a question.");
+    if (opts.media) {
+      const media = opts.media;
+      const name = media.mediaType === "audio/wav" ? "audio extraction" : "receipt vision";
+      try {
+        const transfer = await attempt("deep", name, () => readTransfer(media), r => [{
+          name, path: "deep", ...r.metrics, note: "USD " + r.amountUsd + " · " + r.kind + " transfer"
+        }]);
+        query = "For an " + transfer.kind + " transfer of " + transfer.amountUsd + " USD: " + query;
+      } finally { for (const step of trace) yield { type: "step", step }; }
+    }
     let selected: Plan;
     let needsTool = false, needsRetrieval = true;
     let reviewReason: string | undefined;
     if (opts.forcePath) selected = pathPlan(opts.forcePath, opts.forcePath === "deep", "The caller selected this path.");
     else {
+      const estimateOffset = trace.length;
       const { estimate } = await attempt("fast", "estimate", () => (deps.estimateQuery ?? estimateQuery)(query),
         result => result.step ? [result.step] : []);
-      for (const step of trace) yield { type: "step", step };
+      for (const step of trace.slice(estimateOffset)) yield { type: "step", step };
       yield { type: "estimate", estimate };
       needsTool = estimate.needsTool;
       needsRetrieval = estimate.needsRetrieval;
@@ -93,7 +107,7 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
         const reason = `Executor failed: ${summary.slice(0, 200)}${status ? " (" + status + ")" : ""}`;
         escalationReasons.push(reason);
         yield { type: "escalate", from: path, to: next, reason };
-        selected = pathPlan(next, needsTool, reason);
+        selected = pathPlan(next, needsTool, reason, needsRetrieval);
         continue;
       }
       for (const step of trace.slice(offset)) yield { type: "step", step };
@@ -125,11 +139,11 @@ export async function* runQuery(query: string, opts: Options = {}, deps: Depende
       const reason = `Confidence ${confidence.toFixed(2)} is below ${threshold.toFixed(2)}.`;
       escalationReasons.push(reason);
       yield { type: "escalate", from: path, to: next, reason };
-      selected = pathPlan(next, needsTool, reason);
+      selected = pathPlan(next, needsTool, reason, needsRetrieval);
     }
     const sum = (key: "costUsd" | "latencyMs" | "inputTokens" | "outputTokens") => trace.reduce((n, step) => n + step[key], 0);
     yield { type: "final", result: {
-      query, answer, pathTaken: selected.path, pathsTried, escalationReasons, escalations: escalationReasons.length,
+      query: originalQuery, answer, pathTaken: selected.path, pathsTried, escalationReasons, escalations: escalationReasons.length,
       confidence, needsReview, reviewReason, trace, costUsd: sum("costUsd"), inputTokens: sum("inputTokens"), outputTokens: sum("outputTokens"),
       latencyMs: Math.round(sum("latencyMs")), wallClockMs: Math.round(performance.now() - start),
     } };

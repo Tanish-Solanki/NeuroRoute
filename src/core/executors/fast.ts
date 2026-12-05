@@ -17,7 +17,8 @@ export async function executeCall(tier: Tier, plan: Plan, system: string, prompt
   };
 }
 
-export function withContext(query: string, k: number) {
+export function withContext(query: string, k: number, retrieval = true) {
+  if (!retrieval) return { prompt: query, retrieved: [] };
   const chunks = retrieve(query, k);
   const context = chunks.map(chunk => chunk.title + "\n" + chunk.text).join("\n\n");
   return {
@@ -26,8 +27,17 @@ export function withContext(query: string, k: number) {
   };
 }
 
+export function noteRetrieval(result: ExecResult, chunks: NonNullable<ExecResult["retrieved"]>) {
+  const first = result.steps[0];
+  if (!first || !chunks.length) return;
+  const sources = [...new Set(chunks.filter(c => c.score > 0).map(c => c.docId))];
+  const note = "Policy search: " + (sources.length ? sources.join(", ") : "no matching passages");
+  first.note = first.note ? first.note + ". " + note : note;
+}
+
 export async function runFast(query: string, plan: Plan) {
-  const { prompt, retrieved } = withContext(query, 2);
+  const { prompt, retrieved } = withContext(query, 2, plan.retrieval);
   const result = await executeCall("small", plan, fastPrompt, prompt);
+  noteRetrieval(result, retrieved);
   return { ...result, retrieved };
 }

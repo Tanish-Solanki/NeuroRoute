@@ -3,10 +3,10 @@ import { thinkingOptions } from "../llm";
 import { deepPrompt } from "../prompts";
 import { calculate, extractCalcRequests } from "../tools";
 import type { Plan } from "../types";
-import { executeCall, withContext } from "./fast";
+import { executeCall, withContext, noteRetrieval } from "./fast";
 
 export async function runDeep(query: string, plan: Plan) {
-  const { prompt, retrieved } = withContext(query, 5);
+  const { prompt, retrieved } = withContext(query, 5, plan.retrieval);
   // Reserve the initial model call and the final synthesis before offering the tool.
   const capacity = plan.tool ? Math.max(0, plan.maxSteps - 2) : 0;
   const system = capacity ? `${deepPrompt} If arithmetic is needed, write each expression on its own CALC: <expression> line and wait for results. Request at most ${capacity} calculations.` : deepPrompt;
@@ -16,6 +16,7 @@ export async function runDeep(query: string, plan: Plan) {
     thinking = await thinkingOptions(provider, modelId, "minimal") ? "minimal" : "low";
   }
   const first = await executeCall("large", plan, system, prompt, thinking);
+  noteRetrieval(first, retrieved);
   const steps = first.steps;
   let answer = first.answer;
   const toolOutputs: string[] = [];

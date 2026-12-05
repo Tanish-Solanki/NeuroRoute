@@ -1,3 +1,4 @@
+import { MediaInput } from "@/core/media";
 import { z } from "zod";
 import { describeError, redactSecrets } from "@/core/errors";
 import { runQuery } from "@/core/orchestrator";
@@ -6,6 +7,7 @@ import { formatSse, type StreamEvent } from "@/lib/sse";
 
 const bodySchema = z.object({
   query: z.string().trim().min(1).max(500), mode: z.enum(["adaptive", "fast", "standard", "deep"]).default("adaptive"),
+  media: MediaInput.optional(),
   demoEscalation: z.boolean().optional(),
 });
 
@@ -31,8 +33,25 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const headers: Record<string,string> = process.env.LLM_MOCK === "1" ? { "X-NeuroRoute-Mock": "1" } : {};
-  const body = bodySchema.safeParse(await request.json().catch(() => null));
-  if (!body.success) return Response.json({ message: "Send a query of 1–500 characters and a valid routing mode." }, { status: 400, headers });
+  const reader = request.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  if (reader) try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.length;
+      if (length > 1410000) {
+        await reader.cancel();
+        return Response.json({message:"Use an attachment of 1 MB or less."}, {status:413, headers});
+      }
+      chunks.push(value);
+    }
+  } finally { reader.releaseLock(); }
+  let json: unknown;
+  try { json = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { json = null; }
+  const body = bodySchema.safeParse(json);
+  if (!body.success) return Response.json({ message: "Send a query of 1–500 characters and a valid mode. Attachments must be PNG, JPEG or WAV, up to 1 MB." }, { status: 400, headers });
   const { query, mode, demoEscalation } = body.data;
   const key = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
   const retry = reserve(key);
@@ -67,7 +86,7 @@ export async function POST(request: Request) {
       void (async () => {
         try {
           if (closed) return;
-          for await (const event of runQuery(query, options)) {
+          for await (const event of runQuery(query, { ...options, media: body.data.media })) {
             if (closed) break;
             if (event.type === "final") await logResult(event.result);
             send(event);

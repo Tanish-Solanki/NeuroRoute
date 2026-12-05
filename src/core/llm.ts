@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { mockReply } from "./mock";
+import type { MediaInput } from "./media";
+import { mockReply, sampleMediaReply } from "./mock";
 import { z } from "zod";
 import { getThinking, getTierConfig, type Thinking, type Tier } from "./config";
 import { isRetryableError } from "./errors";
@@ -30,6 +31,7 @@ type Options = {
   temperature?: number;
   cache?: boolean;
   thinking?: Thinking;
+  media?: MediaInput;
 };
 
 async function readCache(path: string) {
@@ -61,12 +63,13 @@ export function normalizeUsage(usage: { inputTokens?: number; outputTokens?: num
     outputTokens: usage.outputTokens ?? ((details?.textTokens ?? 0) + (details?.reasoningTokens ?? 0)) };
 }
 
-export async function callLLM({ tier, system, prompt, maxTokens, temperature, cache, thinking }: Options) {
+export async function callLLM({ tier, system, prompt, maxTokens, temperature, cache, thinking, media }: Options) {
   const { model, provider, modelId, priceIn, priceOut } = getTierConfig(tier);
   const mock = process.env.LLM_MOCK === "1";
   const enabled = !mock && process.env.LLM_CACHE !== "0" && cache !== false;
   const providerOptions = mock ? undefined : await thinkingOptions(provider, modelId, thinking ?? getThinking(tier));
-  const key = modelCacheKey(model, { system, prompt, maxTokens, temperature }, providerOptions?.google.thinkingConfig.thinkingLevel ?? "default");
+  const textKey = modelCacheKey(model, { system, prompt, maxTokens, temperature }, providerOptions?.google.thinkingConfig.thinkingLevel ?? "default");
+  const key = media ? createHash("sha256").update(textKey).update(media.mediaType).update(media.data).digest("hex") : textKey;
   const path = `cache/${key}.json`;
   if (enabled) {
     const hit = await readCache(path);
@@ -89,10 +92,21 @@ export async function callLLM({ tier, system, prompt, maxTokens, temperature, ca
     let reply;
     try {
       if (live) {
-        const result = await live.generate({ model: live.model, system, prompt, maxOutputTokens: maxTokens,
+        const result = await live.generate({ model: live.model, system,
+          ...(media ? { messages: [{ role: "user" as const, content: [
+            { type: "text" as const, text: prompt },
+            media.mediaType === "audio/wav" ? { type: "file" as const, data: Buffer.from(media.data,"base64"), mediaType: media.mediaType }
+              : { type: "image" as const, image: Buffer.from(media.data,"base64"), mediaType: media.mediaType }
+          ] }] } : { prompt }), maxOutputTokens: maxTokens,
           temperature, providerOptions, maxRetries: 0, abortSignal: AbortSignal.timeout(timeoutMs) });
         reply = { text: result.text, ...normalizeUsage(result.usage), latencyMs: Math.round(performance.now() - start) };
-      } else reply = mockReply(tier, prompt, system);
+      } else {
+        reply = mockReply(tier, prompt, system);
+        if (media) {
+          reply.text = sampleMediaReply(media.data);
+          reply.outputTokens = Math.ceil(reply.text.length / 4);
+        }
+      }
     } catch (error) {
       if (attempt >= 2 || !isRetryableError(error)) throw error;
       if (!mock) await delay(attempt === 0 ? 1000 : 3000);
