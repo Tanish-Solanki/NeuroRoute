@@ -161,7 +161,7 @@ async function main() {
     console.log(`Resume: npm run bench -- ${mock ? "--mock" : "--yes"} --split ${split} --ids ${meta.queryIds.join(",")} --systems ${systems.join(",")} --delay-ms ${pause} --run-id ${runId} --resume${values["retry-errors"] ? " --retry-errors" : ""}${values.publish ? " --publish" : ""}`);
     process.exitCode = 1;
   } else if (values.publish) {
-    if (records.filter(r => r.error !== null).length > 0.1 * records.length) throw new Error("Publication refused: more than 10% of records have errors.");
+    if (records.some(r => r.error !== null)) throw new Error("Publication requires an error-free run. Retry errored pairs before publishing.");
     mkdirSync("results/latest", { recursive: true });
     for (const name of ["results.jsonl", "summary.md", "summary.json"]) {
       const dest = join("results/latest", name);

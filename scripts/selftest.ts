@@ -441,6 +441,17 @@ async function testBenchmark() {
     await check("deterministic offline reply", async () => assert.deepEqual(await callLLM(options), first));
     await check("mock pricing", () => assert.equal(first.costUsd, (0.25 * first.inputTokens + 1.5 * first.outputTokens) / 1e6));
     await check("mock bypasses disk cache", () => assert.equal(countCache(), cacheBefore));
+    await check("routing switches off actual policy retrieval for greetings", async () => {
+      const {withContext} = await import("../src/core/executors/fast");
+      for (const [question, expected] of [["Hello!", false], ["What is the minimum opening deposit?", true]] as const) {
+        const {estimate} = await estimateQuery(question);
+        const selected = plan(estimate);
+        assert.equal(selected.retrieval, expected);
+        const context = withContext(question, 2, selected.retrieval);
+        assert.equal(context.retrieved.length > 0, expected);
+        if (!expected) assert.equal(context.prompt, question);
+      }
+    });
     await check("mock fee synthesis uses the completed calculation", async () => {
       for await (const event of runQuery("If I transfer 2500 dollars internationally, how much is the fee and what is the total I pay?")) {
         if (event.type === "error") throw Error(event.message);

@@ -176,9 +176,9 @@ async function stream(query: string, options: Record<string, unknown> = {}, key?
     safe(wire);
     if (events.length > longest.events)
         longest = { events: events.length, chunks, ms: Math.round(last - first) };
-    const kinds = events.map(e => e.type === "step" && e.step.name === "estimate" ? "estimateStep" : e.type).join(" ");
-    expect(/^(?:(?:estimateStep )?estimate )?plan (?:(?:step )*(?:confidence )?escalate )*(?:step )+(?:confidence )?final done$/.test(kinds) ||
-        /^(?:(?:estimateStep )?estimate )?plan (?:(?:step )*(?:confidence )?escalate )*(?:step )*error done$/.test(kinds), "invalid event sequence: " + kinds);
+    const kinds = events.map(e => e.type === "step" && e.step.name === "receipt vision" ? "visionStep" : e.type === "step" && e.step.name === "estimate" ? "estimateStep" : e.type).join(" ");
+    expect(/^(?:visionStep )?(?:(?:estimateStep )?estimate )?plan (?:(?:step )*(?:confidence )?escalate )*(?:step )+(?:confidence )?final done$/.test(kinds) ||
+        /^(?:visionStep )?(?:(?:estimateStep )?estimate )?plan (?:(?:step )*(?:confidence )?escalate )*(?:step )*error done$/.test(kinds), "invalid event sequence: " + kinds);
     const terminal = events.filter(e => e.type === "final" || e.type === "error");
     expect(terminal.length === 1, "ambiguous terminal event");
     const state = events.reduce(reduceEvent, { ...initialState(), status: "running" as const } as ReturnType<typeof initialState>);
@@ -208,9 +208,19 @@ async function api() {
                 expect(["tool:calculator", "verify"].every(n => result.trace.some(s => s.name === n)), "missing calculation or verification");
         });
     }
+    await check("receipt routed through vision, calculator and verification", async () => {
+        const data = readFileSync("public/transfer-receipt.png").toString("base64");
+        const {result} = await stream("What is the transfer fee and total for this amount?", {media:{mediaType:"image/png",data}});
+        expect(result?.trace[0]?.name === "receipt vision" && result.trace.some(s => s.name === "tool:calculator") &&
+          result.trace.some(s => s.name === "verify") && result.answer.includes("2553"), "receipt pathway incomplete");
+    });
     await check("demo escalation", async () => { const { result, state } = await stream(deposit, { demoEscalation: true }); expect(result?.pathsTried?.join() === "fast,standard,deep" && result.escalations === 2 && state.attempts.filter(a => a.state === "abandoned").length === 2, "expected two abandoned attempts"); });
     await check("demo greeting", async () => expect((await stream("Hello!", { demoEscalation: true })).result?.escalations === 0, "greeting escalated"));
-    await check("abstention", async () => { const { result } = await stream(deposit + " [mock:abstain]"); expect(result && !result.escalations && !result.needsReview, "grounded lookup abstention escalated or required review"); });
+    await check("abstention", async () => { const { result } = await stream(deposit + " [mock:abstain]"); expect(result?.escalations === 2 && result.needsReview && result.reviewReason, "an abstention despite matching evidence must escalate and end in review"); });
+    await check("abstention without policy evidence", async () => {
+        const {result} = await stream("What is zylmoriquux? [mock:abstain]");
+        expect(result && !result.escalations && !result.needsReview, "missing evidence should allow an honest abstention");
+    });
     await check("low confidence", async () => { const { result } = await stream(deposit + " [mock:lowconf]"); expect(result?.pathTaken === "deep" && result.escalations === 2 && result.needsReview && result.reviewReason, "missing terminal review reason"); });
     await check("provider error", async () => { const { events } = await stream(deposit + " [mock:fail]"); expect(events.some(e => e.type === "error" && e.message && e.details), "missing error details"); });
     for (const mode of ["fast", "standard", "deep"])

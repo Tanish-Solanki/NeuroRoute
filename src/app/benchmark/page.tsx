@@ -11,21 +11,33 @@ export const metadata = { title: "NeuroRoute benchmark" };
 type Props = { searchParams: Promise<{ run?: string | string[] }> };
 
 async function Results({searchParams}: Props) {
-  const name = resolveRunName((await searchParams).run ?? "latest");
-  const [runs, run] = await Promise.all([listRuns(), name ? loadRun(name) : null]);
-  const selector = <nav className="bench-nav" aria-label="Benchmark runs"><strong>Runs</strong>{runs.map(r =>
-    <Link key={r.name} aria-current={r.name===name ? "page" : undefined} href={"/benchmark?run="+encodeURIComponent(r.name)}>{r.name}{r.mock && " (mock)"}</Link>)}</nav>;
+  const requested = (await searchParams).run;
+  let name = resolveRunName(requested ?? "latest");
+  const [runs, selected] = await Promise.all([listRuns(), name ? loadRun(name) : null]);
+  let run = selected;
+  if (requested === undefined && selected && !selected.ok && process.env.LLM_MOCK === "1" && runs.some(r => r.name === "mock-check")) {
+    name = "mock-check";
+    run = await loadRun(name);
+  }
+  const selector = <details className="run-selector"><summary>Choose benchmark run · {name || "invalid"}</summary><nav className="bench-nav" aria-label="Benchmark runs"><strong>Runs</strong>{runs.map(r =>
+    <Link key={r.name} aria-current={r.name===name ? "page" : undefined} href={"/benchmark?run="+encodeURIComponent(r.name)}>{r.name}{r.mock && " (mock)"}</Link>)}</nav></details>;
   if (run && !run.ok && run.reason === "no published benchmark yet") return <>{selector}<section className="panel"><h2>No published benchmark yet</h2><p>Publish a test run with <code>npm run bench -- --split test --yes --publish</code>.</p></section></>;
   let view;
   if (run?.ok) { try { view = buildView(run.summary, run.records); } catch { /* Render the same friendly invalid-file state. */ } }
   if (!view) return <>{selector}<section className="panel"><h2>Run unavailable</h2><p>{run && !run.ok ? run.reason : "invalid file"}</p><Link href="/benchmark">Back to benchmark</Link></section></>;
   const { systems, header: { meta, flags }, highlight } = view;
+  const complete = systems.every(s => s.n === meta.queryCount) && !flags.differentIdSets;
+  const errors = systems.reduce((sum,s) => sum+s.errors,0);
+  const primary = view.comparisons.find(c => c.baseline === "large");
   return <>{selector}
     {meta.mock && <strong className="connector">MOCK DATA: simulated, not real results</strong>}
     {meta.split === "dev" && <p>Dev results are used for tuning; final claims should use the test split</p>}
     {meta.dirty === true && <p>run made from uncommitted code</p>}
     {flags.smallSample && <p>Small sample: at least one system has fewer than 30 queries.</p>}
-    <section className="panel"><h2>{view.header.headline}</h2>{highlight && <p>Lowest cost per correct answer: {highlight.name} · {usd(highlight.costPerCorrectUsd)}</p>}
+    <section className="panel"><h2>{!complete ? "Incomplete benchmark" : errors ? "Benchmark includes execution failures" : view.header.headline}</h2>
+      {(!complete || errors > 0) && <p>{run?.ok && run.records.length} of {meta.systems.length * meta.queryCount} planned pairs recorded · {errors} execution errors. Quality and cost comparisons are provisional.</p>}
+      {complete && !errors && primary && <p>{meta.mock ? "Simulated test of the cost target" : "Cost target"}: {primary.costDeltaPct !== null && primary.costDeltaPct < 0 && primary.accuracyDeltaPoints >= -3 ? "met" : "not met"} on this sample. Target: lower mean cost than Always large, with an accuracy drop of at most 3 percentage points.</p>}
+      {complete && !errors && highlight && <p>Lowest cost per correct answer: {highlight.name} · {usd(highlight.costPerCorrectUsd)}</p>}
       <ul>{view.header.caveats.map(c => <li key={c}>{c}</li>)}</ul></section>
     <section><h2>Paired comparisons</h2>{flags.differentIdSets && <p>Comparisons require matching query IDs.</p>}
       {!view.comparisons.length && <p>No paired comparisons available.</p>}

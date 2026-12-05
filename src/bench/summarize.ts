@@ -52,6 +52,10 @@ export function summarize(rows: BenchRecord[], meta: RunMeta): Summary {
   let headline = `${rows.length} system-query records across ${systems.length} selected systems`;
   if (c && c.costSavingsPct !== null) headline = `NeuroRoute cost ${Math.abs(c.costSavingsPct).toFixed(1)}% ${c.costSavingsPct < 0 ? "more" : "less"} than ${names[c.baseline]} with accuracy ${c.accuracyDeltaPoints >= 0 ? "+" : ""}${c.accuracyDeltaPoints.toFixed(1)} points (n=${c.n})`;
   if (c?.costSavingsPct === 0) headline = `NeuroRoute and ${names[c.baseline]} cost the same with an accuracy difference of ${c.accuracyDeltaPoints.toFixed(1)} points (n=${c.n})`;
+  const expectedPairs = meta.queryCount * meta.systems.length;
+  const errors = rows.filter(r => r.error !== null).length;
+  if (rows.length !== expectedPairs) headline = "Incomplete benchmark: " + rows.length + " of " + expectedPairs + " planned pairs recorded";
+  else if (errors) headline = "Benchmark includes " + errors + " execution errors across " + rows.length + " pairs";
   return {
     version: 1, meta: { ...meta, retriedRecords: rows.filter(r => r.retried).length }, systems, comparisons, headline,
     caveats: [...(systems.some(s => s.overall.n < 30) ? ["n is small, so accuracy intervals are wide"] : []),
